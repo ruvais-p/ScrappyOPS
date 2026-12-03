@@ -50,6 +50,7 @@ function taskSheet(S, today) {
       <button class="btn" data-act="openLsgd">Open LSGD</button>
       ${t.status === 'planned' && t.planned_date >= today ? html`<button class="btn danger" ${S.busy ? raw('disabled') : ''} data-act="setStatus" data-status="cancelled">Cancel this visit</button>` : ''}
       ${st === 'missed' ? html`<button class="btn danger" ${S.busy ? raw('disabled') : ''} data-act="setStatus" data-status="missed">Confirm as missed</button>` : ''}
+      ${['planned', 'cancelled'].includes(t.status) && st !== 'missed' ? html`<button class="btn danger" ${S.busy ? raw('disabled') : ''} data-act="delTask">Delete</button>` : ''}
     </div>` })
 }
 
@@ -115,6 +116,17 @@ export default {
       this.set({ busy: false })
       if (error) return this.set({ terr: errText(error) })
       toast(status === 'cancelled' ? 'Visit cancelled' : 'Marked as missed', 'bad')
+      this.set({ open: null })
+      await this.actions.load.call(this)
+    },
+    async delTask() {
+      const t = this.S.open
+      if (!confirm(`Delete the planned visit to ${t.lsgds.name} on ${fmtDate(t.planned_date)}? It is removed from the plan completely.`)) return
+      this.set({ busy: true, terr: '' })
+      const { error } = await supabase.from('tasks').delete().eq('id', t.id)
+      this.set({ busy: false })
+      if (error) return this.set({ terr: errText(error) })
+      toast('Planned visit deleted')
       this.set({ open: null })
       await this.actions.load.call(this)
     },

@@ -82,15 +82,23 @@ export default {
         ${SectionHead({ title: 'Products & list prices', action: html`<button class="btn sm primary" data-act="openAdd">${Icon('plus', 16)} Add product</button>` })}
         <p class="muted small" style="margin-top:0">The list price is shown to franchisees when they record a sale. A sale priced more than 10% below it is flagged for you.</p>
         <div class="table-wrap"><table>
-          <thead><tr><th>Product</th><th>HSN/SAC</th><th>Unit</th><th>GST (%)</th><th>List price (₹)</th><th>Installation needed</th><th>Offered</th><th></th></tr></thead>
-          <tbody>${S.prices.map((p, i) => html`<tr><td><b>${p.name}</b><div class="muted small">${p.code} · ${catName(p.category)}</div></td>
+          <thead><tr><th>Product</th><th>HSN/SAC</th><th>Unit</th><th>GST (%)</th><th>List price (₹)</th><th>Installation needed</th><th>Offered</th></tr></thead>
+          <tbody>${S.prices.map((p, i) => html`<tr><td><b>${p.name}</b><div class="muted small">${p.code} · ${catName(p.category)}</div>
+            <div class="row" style="gap:6px;margin-top:6px;flex-wrap:nowrap"><button class="btn sm" ${S.pbusy === p.id ? raw('disabled') : ''} data-act="savePrice" data-i="${i}">Save</button>
+              <button class="btn sm danger" ${S.pbusy === p.id ? raw('disabled') : ''} data-act="delProduct" data-i="${i}">Delete</button></div></td>
             <td><input style="width:110px" data-bind="prices.${i}.hsn_sac" value="${p.hsn_sac || ''}" aria-label="HSN/SAC for ${p.name}"></td>
             <td>${p.unit || 'unit'}</td>
             <td><input type="number" min="0" max="100" step="0.01" inputmode="decimal" style="width:85px" data-bind="prices.${i}.gst" value="${p.gst}" aria-label="GST rate for ${p.name}"></td>
             <td><input type="number" min="0" inputmode="decimal" style="width:140px" data-bind="prices.${i}.price" value="${p.price}" aria-label="List price of ${p.name}"></td>
             <td>${p.needs_install ? 'Yes' : 'No'}</td>
-            <td><label class="check inline"><input type="checkbox" data-bind="prices.${i}.is_active" ${p.is_active ? raw('checked') : ''}> On</label></td>
-            <td><button class="btn sm" ${S.pbusy === p.id ? raw('disabled') : ''} data-act="savePrice" data-i="${i}">Save</button></td></tr>`)}</tbody></table></div>
+            <td><label class="check inline"><input type="checkbox" data-bind="prices.${i}.is_active" ${p.is_active ? raw('checked') : ''}> On</label></td></tr>`)}</tbody></table></div>
+        <p class="muted small">A product that is already on a bill, in stock, on a lead or in a target can't be deleted; untick "On" to stop offering it.</p>
+        <div class="field-label">Categories</div>
+        <div class="chips">${S.cats.filter((c) => c.sort !== undefined).map((c) => {
+          const n = S.prices.filter((p) => p.category === c.key).length
+          return html`<span class="chip">${c.name} <span class="muted small">(${n})</span>${n === 0 ? html` <button class="link small" data-act="delCat" data-key="${c.key}" aria-label="Delete category ${c.name}">${Icon('x', 14)}</button>` : ''}</span>`
+        })}</div>
+        <p class="muted small">A category with no products can be deleted (×).</p>
       </section>
       ${S.add ? addSheet(S) : ''}`
   },
@@ -162,6 +170,26 @@ export default {
       this.ctx.data.byId = Object.fromEntries(this.ctx.data.products.map((row) => [row.id, row]))
       this.set({ add: false, prices: [...this.S.prices, { ...data, price: data.list_price ?? '', gst: data.gst_percent ?? 0 }] })
       toast(`${data.name} added. It can now be chosen on bills.`)
+    },
+    async delProduct(el) {
+      const p = this.S.prices[Number(el.dataset.i)]
+      if (!confirm(`Delete ${p.name}? This is only for a product added by mistake.`)) return
+      this.set({ pbusy: p.id })
+      const { error } = await supabase.from('fr_products').delete().eq('id', p.id)
+      this.set({ pbusy: '' })
+      if (error) return toast(errText(error), 'bad')
+      this.ctx.data.products = this.ctx.data.products.filter((row) => row.id !== p.id)
+      this.ctx.data.byId = Object.fromEntries(this.ctx.data.products.map((row) => [row.id, row]))
+      this.set({ prices: this.S.prices.filter((row) => row.id !== p.id) })
+      toast(`${p.name} deleted`)
+    },
+    async delCat(el) {
+      const c = this.S.cats.find((x) => x.key === el.dataset.key)
+      if (!confirm(`Delete the category ${c.name}?`)) return
+      const { error } = await supabase.from('fr_product_categories').delete().eq('key', c.key)
+      if (error) return toast(errText(error), 'bad')
+      this.set({ cats: this.S.cats.filter((x) => x.key !== c.key) })
+      toast(`${c.name} deleted`)
     },
     async savePrice(el) {
       const p = this.S.prices[Number(el.dataset.i)]

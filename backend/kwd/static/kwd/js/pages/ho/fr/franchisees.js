@@ -50,23 +50,35 @@ export default {
     return html`${PageHead({ label: 'Set up', title: 'Franchisees', sub: 'Create a login for each franchise partner, set their territory, and switch them off if they leave.',
         actions: html`<button class="btn primary" data-act="add">${Icon('plus', 18)} New franchisee</button>` })}
       ${frs.length === 0 ? Empty('No franchisees yet.', { action: html`<button class="btn" data-act="add">Add the first franchisee</button>` }) : html`<div class="table-wrap"><table>
-        <thead><tr><th>Business</th><th>Owner / login</th><th>District</th><th>Status</th><th class="num">Leads</th><th class="num">Sold this month</th><th>Since</th><th></th></tr></thead>
+        <thead><tr><th>Business</th><th>Owner / login</th><th>District</th><th>Status</th><th class="num">Leads</th><th class="num">Sold this month</th><th>Since</th></tr></thead>
         <tbody>${frs.map((f) => html`<tr style="${f.is_active ? '' : 'opacity:.6'}">
-          <td><b>${f.business_name}</b>${f.territory ? html`<div class="muted small">${f.territory}</div>` : ''}</td>
+          <td><b>${f.business_name}</b>${f.territory ? html`<div class="muted small">${f.territory}</div>` : ''}
+            <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">
+              <button class="btn sm" data-act="goto" data-page="leads" data-fid="${f.id}">Leads</button>
+              <button class="btn sm" data-act="goto" data-page="sales" data-fid="${f.id}">Sales</button>
+              <button class="btn sm" data-act="edit" data-id="${f.id}">Edit</button>
+              <button class="btn sm danger" data-act="del" data-id="${f.id}">Delete</button></div></td>
           <td>${f.profile && f.profile.full_name}<div class="muted small">${f.profile && f.profile.email}${f.profile && f.profile.phone ? ` · ${f.profile.phone}` : ''}</div></td>
           <td>${dName(f.district_id) || '—'}</td>
           <td>${f.is_active ? html`<span class="pill ok">Active</span>` : html`<span class="pill bad">Off</span>`}</td>
           <td class="num">${S.leads.filter((l) => l.franchise_id === f.id).length}</td>
           <td class="num">${fmtINR(achievement(S.sold, [], monthStart(), f.id).value)}</td>
-          <td>${fmtDate(f.created_at)}</td>
-          <td class="row" style="gap:6px">
-            <button class="btn sm" data-act="goto" data-page="leads" data-fid="${f.id}">Leads</button>
-            <button class="btn sm" data-act="goto" data-page="sales" data-fid="${f.id}">Sales</button>
-            <button class="btn sm" data-act="edit" data-id="${f.id}">Edit</button></td></tr>`)}</tbody></table></div>`}
+          <td>${fmtDate(f.created_at)}</td></tr>`)}</tbody></table></div>`}
+      ${S.delErr ? html`<p class="error" role="alert">${S.delErr}</p>` : ''}
       ${S.edit ? formSheet(S, districts) : ''}`
   },
   actions: {
     goto(el) { this.ctx.go(el.dataset.page, { franchiseId: el.dataset.fid }) },
+    async del(el) {
+      const f = this.ctx.data.frs.find((x) => x.id === el.dataset.id)
+      if (!confirm(`Delete ${f.business_name} and its login? This is only for a franchisee added by mistake. Once they have leads, sales or stock, it can't be deleted: switch it off instead.`)) return
+      this.set({ delErr: '' })
+      try {
+        await adminUsers({ action: 'delete', id: f.user_id })
+        toast(`${f.business_name} deleted`)
+        this.ctx.data.reload()
+      } catch (e) { this.set({ delErr: errText(e) }) }
+    },
     add() { this.set({ edit: {}, done: '', err: '', v: { full_name: '', email: '', phone: '', business_name: '', district_id: '', territory: '', address: '', gstin: '', is_active: true, password: makePassword() } }) },
     edit(el) {
       const f = this.ctx.data.frs.find((x) => x.id === el.dataset.id), p = f.profile || {}

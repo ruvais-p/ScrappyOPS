@@ -87,7 +87,11 @@ function detailSheet(S) {
     ${lead.lost_reason ? html`<p class="notice bad small"><span><b>Lost because:</b> ${lead.lost_reason}</span></p>` : ''}
     <label>Telecaller<select data-bind="oto">${tcs.map((t) => opt(t.id, S.oto, t.full_name))}</select></label>
     ${errLine(S.err)}
-    <button class="btn primary block" ${S.busy ? raw('disabled') : ''} data-act="reassign">Save</button>
+    <div class="row wrap">
+      <button class="btn primary grow" ${S.busy ? raw('disabled') : ''} data-act="reassign">Save</button>
+      ${lead.status === 'new' && !lead.last_call_at ? html`<button class="btn danger" ${S.busy ? raw('disabled') : ''} data-act="delLead">Delete</button>` : ''}
+    </div>
+    ${lead.status !== 'new' || lead.last_call_at ? html`<p class="muted small">This lead has been called, so it can't be deleted.</p>` : ''}
     ${S.events.length > 0 ? html`<div class="field-label" style="margin-top:18px">Call history</div>
       <ul class="trail">${S.events.map((e) => html`<li><b>${(TC_STATUS[e.to_status] || {}).label || e.to_status}</b>${e.to_temperature ? ` · ${(TC_TEMP[e.to_temperature] || {}).label}` : ''} <span class="muted small">${fmtDate(e.at)}${e.note ? ` · ${e.note}` : ''}</span></li>`)}</ul>` : ''}` })
 }
@@ -184,6 +188,17 @@ export default {
       this.set({ events: data || [] })
     },
     closeOpen() { this.set({ open: null }) },
+    async delLead() {
+      const l = this.S.open
+      if (!confirm(`Delete the lead for ${l.customer_name}? It is removed from the telecaller's list.`)) return
+      this.set({ busy: true, err: '' })
+      const { error } = await supabase.from('tc_leads').delete().eq('id', l.id)
+      this.set({ busy: false })
+      if (error) return this.set({ err: errText(error) })
+      toast('Lead deleted')
+      this.set({ open: null })
+      await this.actions.load.call(this)
+    },
     async reassign() {
       const S = this.S
       this.set({ busy: true, err: '' })

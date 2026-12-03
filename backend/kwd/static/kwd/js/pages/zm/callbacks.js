@@ -66,7 +66,7 @@ export default {
   state: { tab: 'todo', todo: null, done: null, shared: [], err: '' },
   widgets: { call: callItem },
   async init() { await this.actions.reload.call(this) },
-  view(S) {
+  view(S, ctx) {
     return html`${PageHead({ label: 'Call-back checks', title: 'Confirm the meetings', sub: 'Call the officials TSOs say they met. A denied meeting flags those visits automatically.' })}
       ${S.shared.length > 0 ? html`<div class="notice warn"><b>Same number at more than one LSGD</b>
         <ul style="margin:4px 0 0;padding-left:18px">${S.shared.map((s) => html`<li>${s.phone}: saved as ${s.names.join(', ')} at ${s.lsgds} LSGDs</li>`)}</ul></div>` : ''}
@@ -78,22 +78,32 @@ export default {
       ${S.tab === 'todo' ? (!S.todo ? Loading('Loading contacts…') : S.todo.length === 0 ? Empty('Everyone met in visits has been called. Good work.')
         : html`<ul class="list">${S.todo.map((c) => widget(this, 'call', c.id, { c }, { tag: 'li', cls: 'item col' }))}</ul>`) : ''}
       ${S.tab === 'done' ? (!S.done ? Loading() : S.done.length === 0 ? Empty('No calls recorded yet.') : html`<div class="table-wrap"><table>
-        <thead><tr><th>When</th><th>Contact</th><th>LSGD</th><th>Result</th><th>Remark</th></tr></thead>
+        <thead><tr><th>When</th><th>Contact</th><th>LSGD</th><th>Result</th><th>Remark</th><th></th></tr></thead>
         <tbody>${S.done.map((k) => html`<tr>
           <td>${fmtDate(k.called_at)} ${fmtTime(k.called_at)}</td>
           <td><b>${k.contacts.name}</b><div class="muted small">${k.contacts.designation} · ${k.contacts.phone}</div></td>
           <td>${k.contacts.lsgds.name}</td>
           <td><span class="pill ${OUTCOME[k.outcome][1]}">${OUTCOME[k.outcome][0]}</span></td>
-          <td style="white-space:normal">${k.remark}</td></tr>`)}</tbody></table></div>`) : ''}`
+          <td style="white-space:normal">${k.remark}</td>
+          <td>${ctx.profile.role === 'head_office' || k.called_by === ctx.profile.id ? html`<button class="btn sm danger" data-act="delCall" data-id="${k.id}">Delete</button>` : ''}</td></tr>`)}</tbody></table></div>`) : ''}`
   },
   actions: {
     tab(el) { this.set({ tab: el.dataset.k }) },
+    async delCall(el) {
+      const k = this.S.done.find((x) => x.id === el.dataset.id)
+      const note = k.outcome === 'confirmed' ? ` ${k.contacts.name} goes back to unverified.` : k.outcome === 'denied' ? ' The visits it flagged stay flagged: review them again in the ZM review queue.' : ''
+      if (!confirm(`Delete this call record for ${k.contacts.name}?${note}`)) return
+      const { error } = await supabase.from('verification_calls').delete().eq('id', k.id)
+      if (error) return this.set({ err: errText(error) })
+      toast('Call record deleted')
+      await this.actions.reload.call(this)
+    },
     async reload() {
       const [c, v, s] = await Promise.all([
         supabase.from('contacts').select(`id, name, designation, phone, lsgd_id, lsgds(name, districts(name)),
           visit_contacts!inner(visits(id, check_in_at, zm_status, tso:profiles!visits_tso_id_fkey(full_name))),
           verification_calls(outcome, called_at, remark)`).is('verified_at', null).order('created_at', { ascending: false }).limit(100),
-        supabase.from('verification_calls').select('id, outcome, remark, called_at, contacts(name, designation, phone, lsgds(name))').order('called_at', { ascending: false }).limit(50),
+        supabase.from('verification_calls').select('id, outcome, remark, called_at, called_by, contacts(name, designation, phone, lsgds(name))').order('called_at', { ascending: false }).limit(50),
         supabase.from('v_shared_contact_phones').select('*'),
       ])
       const e = c.error || v.error || s.error

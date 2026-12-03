@@ -97,7 +97,11 @@ function detailSheet(S, ctx) {
     ${!movable ? html`<p class="muted small">${lead.source === 'own' ? 'The franchisee found this lead, so it stays with them.' : 'A lead in progress or closed stays with its franchisee.'}</p>` : ''}
     <label>Note for the franchisee<input data-bind="onote" value="${S.onote}"></label>
     ${errLine(S.err)}
-    <button class="btn primary block" ${S.busy ? raw('disabled') : ''} data-act="saveOpen">Save</button>
+    <div class="row wrap">
+      <button class="btn primary grow" ${S.busy ? raw('disabled') : ''} data-act="saveOpen">Save</button>
+      ${lead.status === 'new' && !lead.last_update_at ? html`<button class="btn danger" ${S.busy ? raw('disabled') : ''} data-act="delLead">Delete</button>` : ''}
+    </div>
+    ${lead.status !== 'new' || lead.last_update_at ? html`<p class="muted small">The franchisee has worked on this lead, so it can't be deleted.</p>` : ''}
     ${S.events.length > 0 ? html`<div class="field-label" style="margin-top:18px">History</div>
       <ul class="trail">${S.events.map((e) => html`<li><b>${LEAD_STATUS[e.to_status] && LEAD_STATUS[e.to_status].label}</b> <span class="muted small">${fmtDate(e.at)}${e.note ? ` · ${e.note}` : ''}</span></li>`)}</ul>` : ''}` })
 }
@@ -190,6 +194,17 @@ export default {
       this.set({ events: data || [] })
     },
     closeOpen() { this.set({ open: null }) },
+    async delLead() {
+      const l = this.S.open
+      if (!confirm(`Delete the lead for ${l.customer_name}? It is removed from ${(this.ctx.data.frs.find((f) => f.id === l.franchise_id) || {}).business_name || 'the franchisee'}'s list.`)) return
+      this.set({ busy: true, err: '' })
+      const { error } = await supabase.from('fr_leads').delete().eq('id', l.id)
+      this.set({ busy: false })
+      if (error) return this.set({ err: errText(error) })
+      toast('Lead deleted')
+      this.set({ open: null })
+      await this.actions.load.call(this)
+    },
     async saveOpen() {
       const S = this.S
       this.set({ busy: true, err: '' })

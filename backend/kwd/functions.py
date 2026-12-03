@@ -61,7 +61,7 @@ def _log(ctx, row_id, what, body):
 
 
 def admin_users(ctx, body):
-    """Create a login, update a person, or reset a password. Only active Head Office may call it."""
+    """Create a login, update a person, reset a password, or delete an unused login. Only active Head Office may call it."""
     if ctx.role != HO:
         raise ApiError("Only Head Office can manage staff", status=403)
     if not isinstance(body, dict):
@@ -117,7 +117,36 @@ def admin_users(ctx, body):
         AuthSession.objects.filter(user_id=u.pk).delete()     # the old password may be in someone else's hands
         _log(ctx, body["id"], "RESET_PASSWORD", body)
         return {"ok": True}
+    if action == "delete":
+        return _delete_login(ctx, body)
     raise ApiError("Unknown action")
+
+
+def _delete_login(ctx, body):
+    """Delete a login made by mistake. Anyone with anything recorded (days, visits, contacts, leads, sales, stock ...) is kept:
+    every such record points at the person, so the database itself refuses, and they are switched off instead."""
+    from django.db import IntegrityError, transaction
+    from django.db.models import ProtectedError
+    try:
+        target = UUID(str(body.get("id")))
+    except (ValueError, TypeError):
+        raise ApiError("Invalid staff id")
+    if target == ctx.uid:
+        raise ApiError("You cannot delete your own login")
+    p = fetch_one("select id, full_name, role from kwd_profiles where id = %(u)s", {"u": target})
+    if Profile.objects.filter(pk=target).exists() or not p:
+        raise ApiError("Staff member not found", status=404)
+    if p["role"] == "zonal_manager" and fetch_one("select 1 as x from kwd_profiles where manager_id = %(u)s limit 1", {"u": target}):
+        raise ApiError(f"TSOs report to {p['full_name']}. Move them to another Zonal Manager first.")
+    try:
+        with transaction.atomic():
+            fetch("delete from kwd_user_districts where user_id = %(u)s returning 1", {"u": target})
+            fetch("delete from kwd_fr_franchises where user_id = %(u)s returning 1", {"u": target})
+            User.objects.filter(pk=target).delete()           # the profile goes with it
+    except (IntegrityError, ProtectedError):
+        raise ApiError(f"{p['full_name']} has work recorded in the app, so the login can't be deleted. Switch it off instead.")
+    _log(ctx, target, "DELETE_LOGIN", {"id": str(target), "full_name": p["full_name"], "role": p["role"]})
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------------------------------------- resolve-map-link

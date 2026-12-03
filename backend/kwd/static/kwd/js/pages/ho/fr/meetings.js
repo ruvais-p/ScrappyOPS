@@ -45,7 +45,8 @@ export default {
           <td>${fmtWhen(m.scheduled_at)}</td><td><b>${TYPES[m.meeting_type] || m.meeting_type}</b></td>
           <td style="white-space:normal;min-width:220px">${m.description}</td>
           <td>${m.status === 'completed' ? html`<span class="pill ok">Completed</span>` : html`<span class="pill warn">Scheduled</span>`}</td>
-          <td>${m.status === 'scheduled' ? html`<button class="btn sm" data-act="complete" data-id="${m.id}">Complete</button>` : ''}</td>
+          <td>${m.status === 'scheduled' ? html`<div class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm" data-act="complete" data-id="${m.id}">Complete</button>
+            <button class="btn sm danger" data-act="del" data-id="${m.id}">Delete</button></div>` : ''}</td>
         </tr>`)}</tbody></table></div>`}
       ${S.showSchedule ? scheduleSheet(S) : ''}`
   },
@@ -73,6 +74,14 @@ export default {
       const { error } = await supabase.from('fr_meetings').update({ status: 'completed' }).eq('id', el.dataset.id)
       if (error) return toast(errText(error), 'bad')
       toast('Meeting marked complete')
+      await this.actions.load.call(this)
+    },
+    async del(el) {
+      const m = this.S.rows.find((x) => x.id === el.dataset.id)
+      if (!confirm(`Delete the ${m.meeting_type} meeting on ${fmtWhen(m.scheduled_at)}?`)) return
+      const { error } = await supabase.from('fr_meetings').delete().eq('id', m.id)
+      if (error) return toast(errText(error), 'bad')
+      toast('Meeting deleted')
       await this.actions.load.call(this)
     },
     async load() {

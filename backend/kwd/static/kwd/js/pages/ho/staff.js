@@ -68,15 +68,16 @@ export default {
       </div>
       ${S.err ? html`<p class="error">${S.err}</p>` : ''}
       ${!S.rows ? Loading('Loading staff…') : list.length === 0 ? Empty('No staff match.') : html`<div class="table-wrap"><table>
-        <thead><tr><th>Name</th><th>Role</th><th>Districts</th><th>Reports to</th><th>Status</th><th>Since</th><th></th></tr></thead>
+        <thead><tr><th>Name</th><th>Role</th><th>Districts</th><th>Reports to</th><th>Status</th><th>Since</th></tr></thead>
         <tbody>${list.map((r) => html`<tr style="${r.is_active ? '' : 'opacity:.6'}">
-          <td><div class="who-cell">${Avatar(r.full_name || r.email, 32)}<div><b>${r.full_name || '—'}</b><div class="muted small">${r.email}${r.phone ? ` · ${r.phone}` : ''}</div></div></div></td>
+          <td><div class="who-cell">${Avatar(r.full_name || r.email, 32)}<div><b>${r.full_name || '—'}</b><div class="muted small">${r.email}${r.phone ? ` · ${r.phone}` : ''}</div>
+            <div class="row" style="gap:6px;margin-top:6px;flex-wrap:nowrap"><button class="btn sm" data-act="edit" data-id="${r.id}">Edit</button>
+            ${r.id !== ctx.profile.id ? html`<button class="btn sm danger" data-act="del" data-id="${r.id}">Delete</button>` : ''}</div></div></div></td>
           <td>${ROLE_LABEL[r.role]}</td>
           <td style="white-space:normal;max-width:260px">${r.role === 'head_office' ? html`<span class="muted">All</span>` : NO_DISTRICTS.includes(r.role) ? html`<span class="muted">—</span>` : r.district_ids.map(dName).join(', ') || html`<span class="text-warn">None</span>`}</td>
           <td>${r.role === 'tso' ? ((byId(r.manager_id) || {}).full_name || html`<span class="text-warn">No ZM</span>`) : html`<span class="muted">—</span>`}</td>
           <td>${r.is_active ? html`<span class="pill ok">Active</span>` : html`<span class="pill bad">Off</span>`}</td>
-          <td>${fmtDate(r.created_at)}</td>
-          <td><button class="btn sm" data-act="edit" data-id="${r.id}">Edit</button></td></tr>`)}</tbody></table></div>`}
+          <td>${fmtDate(r.created_at)}</td></tr>`)}</tbody></table></div>`}
       ${S.edit ? formSheet(S, ctx.profile) : ''}`
   },
   actions: {
@@ -122,6 +123,16 @@ export default {
         if (isNew) this.set({ done: `Login created. Send ${f.full_name.split(' ')[0]} these details privately:\n\nEmail: ${f.email.trim().toLowerCase()}\nPassword: ${f.password}` })
         else { toast('Changes saved'); this.set({ edit: null }); await this.actions.reload.call(this) }
       } catch (e) { this.set({ ferr: errText(e) }) } finally { this.set({ busy: false }) }
+    },
+    async del(el) {
+      const s = this.S.rows.find((r) => r.id === el.dataset.id)
+      if (!confirm(`Delete the login of ${s.full_name}? This is only for a login made by mistake. If they have any work recorded, it can't be deleted: switch it off instead.`)) return
+      this.set({ err: '' })
+      try {
+        await adminUsers({ action: 'delete', id: s.id })
+        toast(`${s.full_name}'s login deleted`)
+        await this.actions.reload.call(this)
+      } catch (e) { this.set({ err: errText(e) }) }
     },
     async resetPw() {
       const s = this.S.edit, pw = makePassword()

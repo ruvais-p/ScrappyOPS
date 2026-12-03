@@ -170,7 +170,7 @@ export const detail = {
     const d = S.d
     const opp = d.opps.find((o) => o.financial_year === financialYear())
     const field = ['tso', 'zonal_manager'].includes(ctx.profile.role)
-    const tso = ctx.profile.role === 'tso'
+    const tso = ctx.profile.role === 'tso', ho = ctx.profile.role === 'head_office'
     return html`<button class="link" data-act="back">← Back</button>
       <h1>${d.lsgd.name}</h1>
       <p class="muted">${LSGD_TYPES[d.lsgd.type]} · ${d.lsgd.districts.name}
@@ -198,6 +198,7 @@ export const detail = {
             <div class="muted small">${c.designation}${c.phone ? ` · ${c.phone}` : ''}${c.email ? ` · ${c.email}` : ''}</div>
           </div>
           ${field && !(tso && c.verified_at) ? html`<button class="btn sm" data-act="editContact" data-id="${c.id}">Edit</button>` : ''}
+          ${(ho || field) && !c.verified_at && (!tso || c.created_by === ctx.profile.id) ? html`<button class="btn sm danger" data-act="delContact" data-id="${c.id}">Delete</button>` : ''}
           ${c.phone ? html`<a class="btn" href="tel:${c.phone}">Call</a>` : ''}
         </li>`)}</ul>`}
       </section>
@@ -227,6 +228,14 @@ export const detail = {
     editContact(el) {
       const c = this.S.d.contacts.find((x) => x.id === el.dataset.id)
       this.set({ sheet: 'contact', sErr: '', c: { id: c.id, name: c.name, designation: c.designation, phone: c.phone || '', email: c.email || '', is_decision_maker: c.is_decision_maker } })
+    },
+    async delContact(el) {
+      const c = this.S.d.contacts.find((x) => x.id === el.dataset.id)
+      if (!confirm(`Delete ${c.name} from this LSGD's contacts? This is only for someone added by mistake.`)) return
+      const { error } = await supabase.from('contacts').delete().eq('id', c.id)
+      if (error) return toast(errText(error), 'bad')
+      toast(`${c.name} deleted`)
+      await this.actions.reload.call(this)
     },
     async saveContact() {
       const { c } = this.S

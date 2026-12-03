@@ -83,7 +83,7 @@ class Lsgds(Rules):
                       "(select count(*) from kwd_verification_calls v join kwd_contacts c on c.id = v.contact_id where c.lsgd_id = %(l)s) as calls", p)
         work = [f"{n[k]} {label}{'' if n[k] == 1 else 's'}" for k, label in (("visits", "visit"), ("updates", "status update"), ("calls", "verification call")) if n[k]]
         if work:
-            raise ApiError(f"{old['name']} has recorded work ({', '.join(work)}), so it can't be removed.")
+            raise ApiError(f"{old['name']} has recorded work ({', '.join(work)}), so it can't be deleted.")
         for t in ("kwd_followups", "kwd_tasks", "kwd_opportunities", "kwd_contacts"):
             fetch(f"delete from {t} where lsgd_id = %(l)s returning 1", p)
 
@@ -115,6 +115,21 @@ class Contacts(Rules):
         elif old.get("verified_at") is not None:
             new["verified_by"], new["verified_at"] = old["verified_by"], old["verified_at"]
         return new
+
+    def delete_using(self, ctx, S, a):
+        return f"(({S.role_in(ZM, HO)} or ({S.role_in(TSO)} and {a}.created_by = {S.me})) and {S.can_see_lsgd(a + '.lsgd_id')})"
+
+    def before_delete(self, ctx, old):
+        """A person added by mistake goes; someone met on a visit, called to verify, or named in an update or follow-up stays."""
+        if old["verified_at"] is not None:
+            raise ApiError(f"{old['name']} was confirmed by phone, so they can't be deleted.")
+        n = fetch_one("select (select count(*) from kwd_visit_contacts where contact_id = %(c)s) as met, "
+                      "(select count(*) from kwd_verification_calls where contact_id = %(c)s) as calls, "
+                      "(select count(*) from kwd_followups where contact_id = %(c)s) as fus, "
+                      "(select count(*) from kwd_lsgd_updates where %(c)s = any(contact_ids)) as updates", {"c": old["id"]})
+        used = [w for k, w in (("met", "met on a visit"), ("calls", "called to verify"), ("fus", "named in a follow-up"), ("updates", "named in a status update")) if n[k]]
+        if used:
+            raise ApiError(f"{old['name']} was {' and '.join(used)}, so they can't be deleted.")
 
 
 class LsgdUpdates(Rules):
@@ -179,6 +194,10 @@ class Tasks(Rules):
             raise ApiError("A task is marked done only by a visit")
         return new
 
+    def before_delete(self, ctx, old):
+        if old["status"] == "done":
+            raise ApiError("This planned visit was done, so it stays in the plan.")
+
 
 class Opportunities(Rules):
     api = "opportunities"
@@ -233,7 +252,16 @@ class Followups(Rules):
 class VerificationCalls(Rules):
     """A manager phoned someone who was met on a visit and records what they said."""
     api = "verification_calls"
+    audit = ("INSERT", "DELETE")
     defaults = {"outcome": "confirmed", "called_by": lambda c: c.uid, "called_at": lambda c: now()}
+
+    def delete_using(self, ctx, S, a):
+        return f"({a}.called_by = {S.me} or {S.is_ho()})"                  # a call logged by mistake: the caller, or Head Office
+
+    def after_delete(self, ctx, old):
+        # the person was verified by this call: with it gone (and no other confirming call), they are unverified again
+        if old["outcome"] == "confirmed" and not fetch_one("select 1 as x from kwd_verification_calls where contact_id = %(c)s and outcome = 'confirmed'", {"c": old["contact_id"]}):
+            fetch("update kwd_contacts set verified_at = null, verified_by = null where id = %(c)s returning 1", {"c": old["contact_id"]})
 
     def insert_check(self, ctx, S, P, new):
         return (f"({S.role_in(ZM, HO)} and exists (select 1 from kwd_contacts c where c.id = {uu(P, new['contact_id'])} "
