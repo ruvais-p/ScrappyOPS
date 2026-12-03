@@ -59,12 +59,13 @@ export const EXP_FLAGS = {
   day_not_ended: ['Day was never ended', 'warn'],
   late_claim: ['Submitted late', 'info'],
   work_from_home: ['Worked from home', 'info'],
+  km_corrected: ['KM corrected by a reviewer', 'info'],
   sunday: ['Sunday', 'info'],
 }
 // history log (claim_events)
 export const EVENT_LABEL = {
   da_set: 'Allowance requested', started: 'Day started', went_to_route: 'Went to route', ended: 'Day ended', bill_added: 'Bill added', bill_removed: 'Bill removed',
-  submitted: 'Request submitted', zm_verified: 'Verified by Zonal Manager', sent_back: 'Sent back', rejected: 'Rejected', reject_undone: 'Rejection undone',
+  submitted: 'Request submitted', zm_verified: 'Verified by Zonal Manager', sent_back: 'Sent back', rejected: 'Rejected', reject_undone: 'Rejection undone', km_corrected: 'KM corrected',
   ho_approved: 'Approved by Head Office', paid: 'Paid', ho_flagged: 'Flagged by Head Office', ho_unflagged: 'Flag removed by Head Office',
 }
 export const EVENT_TONE = { zm_verified: 'ok', ho_approved: 'ok', paid: 'ok', rejected: 'bad', reject_undone: 'warn', sent_back: 'warn', ho_flagged: 'bad', ho_unflagged: 'ok' }

@@ -52,11 +52,12 @@ def event(day_id, actor, ev, amount=None, note=None, meta=None):
 
 
 # ---------------------------------------------------------------------------------------------- the automatic calculation
-def recalc_field_day(day_id):
+def recalc_field_day(day_id, force=False):
     """Work out kilometres, TA, DA and every system flag for a request, from the visits, the readings and the bills.
-    The browser never sends these numbers. Runs after any change to the day, its bills or that day's visits (until approval)."""
+    The browser never sends these numbers. Runs after any change to the day, its bills or that day's visits (until approval);
+    `force` also reworks a request a ZM has verified, when Head Office corrects its km."""
     d = fetch_one("select * from kwd_field_days where id = %(i)s", {"i": day_id})
-    if not d or d["status"] not in ("open", "submitted"):
+    if not d or d["status"] not in (("open", "submitted", "zm_approved") if force else ("open", "submitted")):
         return
     p = policy()
     v = fetch_one("select count(*) filter (where zm_status <> 'rejected') as ok, count(*) filter (where zm_status = 'rejected') as rej, "
@@ -83,7 +84,10 @@ def recalc_field_day(day_id):
     f, rate, tkm = [], Decimal(0), Decimal(0)
     if d["travel_mode"] in OWN_VEHICLE:
         rate = p["rate_two_wheeler"] if d["travel_mode"] == "two_wheeler" else p["rate_car"]
-        tkm = D(max(odo_km or 0, 0))
+        # a reviewer's correction replaces the odometer km for TA; the readings and photos stay as the evidence
+        tkm = D(d["km_corrected"]) if d["km_corrected"] is not None else D(max(odo_km or 0, 0))
+        if d["km_corrected"] is not None:
+            f.append("km_corrected")
         if d["end_at"] is not None and (d["start_odo"] is None or d["end_odo"] is None):
             f.append("odometer_missing")
         if odo_km is not None and odo_km > p["max_km_day"]:
@@ -177,7 +181,8 @@ class FieldDays(Rules):
                    da_requested=0, lodging_amount=0, other_amount=0, flags=[], status="open", submitted_at=None, approved_amount=None,
                    zm_by=None, zm_at=None, zm_remark=None, ho_by=None, ho_at=None, ho_remark=None, paid_by=None, paid_at=None,
                    paid_ref=None, payment_id=None, ho_flag=False, ho_flag_by=None, ho_flag_at=None,
-                   route_at=None, route_lat=None, route_lng=None, route_acc=None)
+                   route_at=None, route_lat=None, route_lng=None, route_acc=None,
+                   km_corrected=None, km_corrected_by=None, km_corrected_at=None, km_correction_note=None)
         if new.get("work_mode") not in ("field", "home"):
             raise ApiError("Choose field work or work at home.")
         if new["work_mode"] == "home":
@@ -198,7 +203,8 @@ class FieldDays(Rules):
         going = "route_at" in keys and new.get("route_at") is not None
         for c in ("id", "tso_id", "day", "created_at", "travel_mode", "vehicle_no", "start_at", "start_lat", "start_lng", "start_acc",
                   "start_odo", "start_photo", "visits_count", "gps_km", "odo_km", "ta_km", "ta_amount", "da_amount", "lodging_amount",
-                  "other_amount", "flags", "ho_flag", "ho_flag_by", "ho_flag_at", "work_mode", "route_at", "route_lat", "route_lng", "route_acc"):
+                  "other_amount", "flags", "ho_flag", "ho_flag_by", "ho_flag_at", "work_mode", "route_at", "route_lat", "route_lng", "route_acc",
+                  "km_corrected", "km_corrected_by", "km_corrected_at", "km_correction_note"):
             new[c] = old[c]
         if r is None:
             raise ApiError("Account inactive")
@@ -454,6 +460,47 @@ def flag_day(ctx, p_day, p_flag, p_reason):
           {"f": bool(p_flag), "u": ctx.uid, "i": p_day})
     event(p_day, ctx.uid, "ho_flagged" if p_flag else "ho_unflagged", None, trim(p_reason))
     return None
+
+
+def correct_km(ctx, p_day, p_km, p_reason):
+    """A reviewer fixes the km TA is paid on when the readings were entered wrong. `p_km` = None puts it back to the
+    odometer km. The readings and photos are never changed: they stay as the evidence, and the correction is in the history."""
+    if ctx.role not in (ZM, HO):
+        raise ApiError("Only a Zonal Manager or Head Office can correct km.")
+    if not trim(p_reason):
+        raise ApiError("Write why the km is corrected.")
+    d = fetch_one("select * from kwd_field_days where id = %(i)s for update", {"i": p_day})
+    if not d:
+        raise ApiError("Request not found.")
+    if d["tso_id"] == ctx.uid:
+        raise ApiError("You cannot correct your own request.")
+    if ctx.role == ZM and not fetch_one("select exists (select 1 from kwd_profiles where id = %(u)s and manager_id = %(m)s) as x",
+                                        {"u": d["tso_id"], "m": ctx.uid})["x"]:
+        raise ApiError("Not your team.")
+    allowed = ("open", "submitted", "zm_approved") if ctx.role == HO else ("open", "submitted")
+    if d["status"] not in allowed:
+        raise ApiError("This request can no longer be corrected." if ctx.role == HO else "Only Head Office can correct a request you have verified.")
+    if d["end_at"] is None:
+        raise ApiError("The day is not ended yet.")
+    if d["travel_mode"] not in OWN_VEHICLE:
+        raise ApiError("This day was not on an own vehicle, so there are no km to correct.")
+    km = None
+    if p_km is not None and str(p_km).strip() != "":
+        try:
+            km = int(Decimal(str(p_km)))
+        except Exception:
+            raise ApiError("Enter the km as a whole number.")
+        if km < 0 or km > 2000:
+            raise ApiError("Enter km between 0 and 2000.")
+    before = d["km_corrected"] if d["km_corrected"] is not None else d["odo_km"]
+    fetch("update kwd_field_days set km_corrected = %(k)s, km_corrected_by = %(u)s, km_corrected_at = now(), km_correction_note = %(n)s "
+          "where id = %(i)s returning 1", {"k": km, "u": ctx.uid if km is not None else None, "n": trim(p_reason), "i": p_day})
+    recalc_field_day(p_day, force=True)
+    # a ZM's verified amount can't be more than the request now asks for
+    fetch("update kwd_field_days set approved_amount = least(approved_amount, total_claimed) where id = %(i)s and approved_amount is not null returning 1", {"i": p_day})
+    event(p_day, ctx.uid, "km_corrected", None, trim(p_reason),
+          {"from": before, "to": km if km is not None else d["odo_km"], "cleared": km is None})
+    return fetch_one("select * from kwd_field_days where id = %(i)s", {"i": p_day})
 
 
 def pay_month(ctx, p_tso, p_month, p_ref, p_note=None):

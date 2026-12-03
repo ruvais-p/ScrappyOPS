@@ -12,17 +12,20 @@ export default {
     const { profile } = this.ctx
     const today = istDate(), wk = weekStart(today)
     loadTeam(profile).then((t) => this.set(t))
-    const [v, t, f, o, s, own] = await Promise.all([
+    const [v, t, f, o, s, own, fd, up] = await Promise.all([
       supabase.from('visits').select('id, tso_id, check_in_at, fraud_flags, zm_status').gte('check_in_at', istStartISO(wk)),
       supabase.from('tasks').select('id, assigned_to, planned_date, status').gte('planned_date', wk).lte('planned_date', today),
       supabase.from('v_overdue_followups').select('id, assigned_to, due_on, mode, notes, lsgd_name, lsgd_id').order('due_on'),
       supabase.from('opportunities').select('stage, expected_units, expected_value, probability, owner_id').eq('financial_year', financialYear()),
       supabase.from('v_shared_contact_phones').select('phone'),
       supabase.from('visits').select('id').eq('tso_id', profile.id).is('details_at', null).eq('zm_status', 'pending'),
+      // days worked (field or home) and work recorded without a visit, so a TSO working from home still shows up
+      supabase.from('field_days').select('tso_id, day, work_mode, route_at').gte('day', wk).neq('tso_id', profile.id),
+      supabase.from('lsgd_updates').select('id, tso_id').gte('created_at', istStartISO(wk)),
     ])
-    const e = v.error || t.error || f.error || o.error || s.error || own.error
+    const e = v.error || t.error || f.error || o.error || s.error || own.error || fd.error || up.error
     if (e) return this.set({ err: errText(e) })
-    this.set({ d: { visits: v.data, tasks: t.data, overdue: f.data, opps: o.data, sharedPhones: s.data.length, ownOpen: own.data.length } })
+    this.set({ d: { visits: v.data, tasks: t.data, overdue: f.data, opps: o.data, sharedPhones: s.data.length, ownOpen: own.data.length, days: fd.data, updates: up.data } })
   },
   view(S, ctx) {
     const { profile } = ctx
@@ -42,8 +45,10 @@ export default {
     const rows = team.map((t) => {
       const vs = d.visits.filter((v) => v.tso_id === t.id)
       const ts = d.tasks.filter((x) => x.assigned_to === t.id)
+      const ds = d.days.filter((x) => x.tso_id === t.id)
       return {
-        ...t, visits: vs.length, flagged: vs.filter((v) => v.fraud_flags.length > 0).length, rejected: vs.filter((v) => v.zm_status === 'rejected').length,
+        ...t, visits: vs.length, worked: ds.length, home: ds.filter((x) => x.work_mode === 'home' && !x.route_at).length,
+        updates: d.updates.filter((x) => x.tso_id === t.id).length, today: ds.find((x) => x.day === today), flagged: vs.filter((v) => v.fraud_flags.length > 0).length, rejected: vs.filter((v) => v.zm_status === 'rejected').length,
         planned: ts.filter((x) => x.status !== 'cancelled').length, done: ts.filter((x) => x.status === 'done').length,
         missed: ts.filter((x) => taskState(x, today) === 'missed').length, overdue: d.overdue.filter((f) => f.assigned_to === t.id).length,
         pipeline: d.opps.filter((o) => o.owner_id === t.id && !['lost', 'payment_received'].includes(o.stage)).reduce((s, o) => s + Number(o.expected_value), 0),
@@ -95,19 +100,23 @@ export default {
       </section>` : ''}
 
       <section>
-        ${SectionHead({ title: 'Team this week', count: team.length })}
+        ${SectionHead({ title: 'Team this week', count: team.length, action: html`<button class="btn sm" data-act="goto" data-page="activity">${Icon('clock', 16)} Daily activity</button>` })}
         ${team.length === 0 ? Empty('No TSOs report to you yet. Head Office links TSOs to you when creating their login.') : html`<div class="table-wrap"><table>
-          <thead><tr><th>TSO</th><th class="num">Visits</th><th class="num">Flagged</th><th class="num">Rejected</th><th class="num">Plan done</th><th class="num">Missed</th><th class="num">Overdue follow-ups</th><th class="num">Pipeline</th></tr></thead>
+          <thead><tr><th>TSO</th><th>Today</th><th class="num">Days worked</th><th class="num">At home</th><th class="num">Visits</th><th class="num">Status updates</th><th class="num">Flagged</th><th class="num">Rejected</th><th class="num">Plan done</th><th class="num">Missed</th><th class="num">Overdue follow-ups</th><th class="num">Pipeline</th></tr></thead>
           <tbody>${rows.map((r) => html`<tr>
             <td><div class="who-cell">${Avatar(r.full_name || r.email, 32)}<div><b>${r.full_name || r.email}</b><div class="muted small">${r.districts.map((x) => x.name).join(', ')}</div></div></div></td>
+            <td>${!r.today ? html`<span class="muted small">Not started</span>` : r.today.work_mode === 'home' && !r.today.route_at ? html`<span class="pill">At home</span>` : html`<span class="pill ok">Field</span>`}</td>
+            <td class="num">${r.worked}</td>
+            <td class="num">${r.home}</td>
             <td class="num">${r.visits}</td>
+            <td class="num">${r.updates}</td>
             <td class="num">${r.flagged ? html`<span class="pill warn">${r.flagged}</span>` : 0}</td>
             <td class="num">${r.rejected ? html`<span class="pill bad">${r.rejected}</span>` : 0}</td>
             <td class="num">${r.done}/${r.planned}</td>
             <td class="num">${r.missed ? html`<span class="text-bad">${r.missed}</span>` : 0}</td>
             <td class="num">${r.overdue ? html`<span class="text-bad">${r.overdue}</span>` : 0}</td>
             <td class="num">${fmtINR(r.pipeline)}</td></tr>`)}</tbody></table></div>`}
-        <p class="muted small">Week from ${fmtDate(wk)}. Missed = planned visit date passed with no visit.</p>
+        <p class="muted small">Week from ${fmtDate(wk)}. At home = days worked from home without going to route. Status updates = earlier work, calls or messages recorded on an LSGD. Missed = planned visit date passed with no visit.</p>
       </section>
 
       ${widget(this, 'missed', 'all', { team: team.map((t) => ({ id: t.id, full_name: t.full_name, email: t.email })) })}

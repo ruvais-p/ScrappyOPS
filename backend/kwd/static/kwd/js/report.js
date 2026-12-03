@@ -41,7 +41,7 @@ export async function fetchReport({ from, to, staffIds }) {
   const start = istStartISO(from), end = istStartISO(addDays(to, 1))
   const only = (q, col) => staffIds ? q.in(col, staffIds) : q
   const monthFrom = from.slice(0, 8) + '01'
-  const [people, days, visits, fus, opps, pays, evs] = await Promise.all([
+  const [people, days, visits, fus, opps, pays, evs, updates, fusDone, contacts] = await Promise.all([
     all(() => only(supabase.from('profiles').select('id, full_name, email, phone, role, manager_id, user_districts(districts(name))').order('full_name'), 'id')),
     all(() => only(supabase.from('field_days').select('*, expense_items(*)').gte('day', from).lte('day', to).order('day'), 'tso_id')),
     all(() => only(supabase.from('visits')
@@ -55,14 +55,19 @@ export async function fetchReport({ from, to, staffIds }) {
     all(() => supabase.from('claim_events')
       .select('id, at, event, amount, note, actor:profiles!claim_events_actor_fkey(full_name), day:field_days!claim_events_day_id_fkey(day, tso_id)')
       .gte('at', start).lt('at', end).order('at')),
+    // work recorded without a visit (earlier work, calls, messages), counted on the day it was recorded
+    all(() => only(supabase.from('lsgd_updates').select('id, tso_id, happened_on, mode, contact_ids, discussion, outcome, interest_level, created_at, lsgds(name, districts(name))')
+      .gte('created_at', start).lt('created_at', end).order('created_at'), 'tso_id')),
+    all(() => only(supabase.from('followups').select('id, assigned_to, done_at, done_note, mode, lsgds(name)').gte('done_at', start).lt('done_at', end).order('done_at'), 'assigned_to')),
+    all(() => only(supabase.from('contacts').select('id, created_by, created_at, name, designation, lsgds(name)').gte('created_at', start).lt('created_at', end).order('created_at'), 'created_by')),
   ])
   const events = staffIds ? evs.filter((e) => staffIds.includes(e.day?.tso_id)) : evs
-  return { from, to, people, days, visits, fus, opps, pays, events }
+  return { from, to, people, days, visits, fus, opps, pays, events, updates, fusDone, contacts }
 }
 
 export async function buildWorkbook(data, { title, by }) {
   const ExcelJS = await loadExcelJS()
-  const { from, to, people, days, visits, fus, opps, pays = [], events = [] } = data
+  const { from, to, people, days, visits, fus, opps, pays = [], events = [], updates = [], fusDone = [], contacts = [] } = data
   const name = Object.fromEntries(people.map((p) => [p.id, p.full_name || p.email]))
   const today = istDate()
 
@@ -126,11 +131,16 @@ export async function buildWorkbook(data, { title, by }) {
   const D = { fmt: 'dd-mmm-yyyy' }, DT = { fmt: 'dd-mmm-yyyy hh:mm' }
 
   // ---------- Summary per person
-  const staff = people.filter((p) => days.some((d) => d.tso_id === p.id) || visits.some((v) => v.tso_id === p.id) || fus.some((f) => f.assigned_to === p.id))
+  const staff = people.filter((p) => days.some((d) => d.tso_id === p.id) || visits.some((v) => v.tso_id === p.id) || fus.some((f) => f.assigned_to === p.id)
+    || updates.some((u) => u.tso_id === p.id) || fusDone.some((f) => f.assigned_to === p.id) || contacts.some((c) => c.created_by === p.id))
   const summary = staff.map((p) => {
     const ds = days.filter((d) => d.tso_id === p.id)
     const vs = visits.filter((v) => v.tso_id === p.id)
     const fs = fus.filter((f) => f.assigned_to === p.id)
+    const extra = [
+      ds.filter((d) => d.work_mode === 'home').length, updates.filter((u) => u.tso_id === p.id).length,
+      fusDone.filter((f) => f.assigned_to === p.id).length, contacts.filter((c) => c.created_by === p.id).length,
+    ]
     const sum = (k, arr = ds) => arr.reduce((s, d) => s + Number(d[k] || 0), 0)
     const approved = ds.filter((d) => ['zm_approved', 'ho_approved', 'paid'].includes(d.status))
     return [
@@ -146,7 +156,8 @@ export async function buildWorkbook(data, { title, by }) {
       approved.reduce((s, d) => s + Number(d.approved_amount ?? 0), 0),
       ds.filter((d) => d.status === 'paid').reduce((s, d) => s + Number(d.approved_amount || 0), 0),
       ds.filter((d) => d.status === 'rejected').reduce((s, d) => s + Number(d.total_claimed), 0),
-      ds.reduce((s, d) => s + d.flags.filter((f) => !['sunday', 'late_claim'].includes(f)).length, 0),
+      ds.reduce((s, d) => s + d.flags.filter((f) => !['sunday', 'late_claim', 'work_from_home', 'km_corrected'].includes(f)).length, 0),
+      ...extra,
     ]
   })
   sheet('Summary', [
@@ -159,7 +170,38 @@ export async function buildWorkbook(data, { title, by }) {
     { h: 'TA ₹', num: 1, fmt: INR, w: 13 }, { h: 'Allowance (DA) ₹', num: 1, fmt: INR, w: 12 }, { h: 'Lodging ₹', num: 1, fmt: INR, w: 12 }, { h: 'Other ₹', num: 1, fmt: INR, w: 12 },
     { h: 'Total requested ₹', num: 1, fmt: INR, w: 14 }, { h: 'Approved ₹', num: 1, fmt: INR, w: 14 }, { h: 'Paid ₹', num: 1, fmt: INR, w: 14 },
     { h: 'Rejected ₹', num: 1, fmt: INR, w: 13 }, { h: 'Expense flags', num: 1, fmt: INT, w: 9 },
-  ], summary, { totals: [4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24] })
+    { h: 'Days at home', num: 1, fmt: INT, w: 9 }, { h: 'Status updates recorded', num: 1, fmt: INT, w: 10 },
+    { h: 'Follow-ups closed', num: 1, fmt: INT, w: 10 }, { h: 'Contacts added', num: 1, fmt: INT, w: 9 },
+  ], summary, { totals: [4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28] })
+
+  // ---------- Daily activity: one row per person per day, everything they did that day
+  const roleOf = Object.fromEntries(people.map((p) => [p.id, p.role]))
+  const dayOfTs = (ts) => ist(ts).toISOString().slice(0, 10)
+  const act = {}
+  const slot = (id, day) => (act[id + '|' + day] ||= { id, day, visits: [], updates: [], fus: [], contacts: [] })
+  days.forEach((d) => { slot(d.tso_id, d.day).fd = d })
+  visits.forEach((v) => slot(v.tso_id, dayOfTs(v.check_in_at)).visits.push(v))
+  updates.forEach((u) => slot(u.tso_id, dayOfTs(u.created_at)).updates.push(u))
+  fusDone.forEach((f) => slot(f.assigned_to, dayOfTs(f.done_at)).fus.push(f))
+  contacts.forEach((c) => slot(c.created_by, dayOfTs(c.created_at)).contacts.push(c))
+  const actRows = Object.values(act).filter((a) => name[a.id] && a.day >= from && a.day <= to)
+    .sort((a, b) => a.day.localeCompare(b.day) || (name[a.id] || '').localeCompare(name[b.id] || ''))
+  sheet('Daily activity', [
+    { h: 'Date', w: 12, ...D }, { h: 'Day', w: 6 }, { h: 'Name', w: 20 }, { h: 'Role', w: 13 }, { h: 'Worked', w: 22 },
+    { h: 'Started', w: 8 }, { h: 'On route', w: 8 }, { h: 'Ended', w: 8 }, { h: 'Hours', num: 1, fmt: '0.0', w: 7 },
+    { h: 'Visits', num: 1, fmt: INT, w: 7 }, { h: 'Status updates', num: 1, fmt: INT, w: 9 }, { h: 'Follow-ups closed', num: 1, fmt: INT, w: 9 },
+    { h: 'Contacts added', num: 1, fmt: INT, w: 9 }, { h: 'LSGDs worked on', w: 36, wrap: true },
+  ], actRows.map((a) => {
+    const fd = a.fd
+    const lsgds = new Set([...a.visits, ...a.updates, ...a.fus, ...a.contacts].map((x) => x.lsgds?.name).filter(Boolean))
+    return [
+      isoDate(a.day), new Date(a.day + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short' }), name[a.id],
+      { tso: 'TSO', zonal_manager: 'Zonal Manager', head_office: 'Head Office' }[roleOf[a.id]] || '',
+      fd ? dayModeText(fd) : 'Day not started', fd ? time(fd.start_at) : '', fd ? time(fd.route_at) : '', fd ? time(fd.end_at) : '',
+      fd && fd.end_at ? Math.round((new Date(fd.end_at) - new Date(fd.start_at)) / 36e5 * 10) / 10 : null,
+      a.visits.length, a.updates.length, a.fus.length, a.contacts.length, [...lsgds].join(', '),
+    ]
+  }), { totals: [8, 9, 10, 11, 12] })
 
   // ---------- Monthly statement (TA/DA is paid monthly)
   const monthRows = []
@@ -193,7 +235,8 @@ export async function buildWorkbook(data, { title, by }) {
   sheet('Daily TA-DA register', [
     { h: 'Date', w: 12, ...D }, { h: 'Day', w: 6 }, { h: 'Name', w: 20 }, { h: 'Travel', w: 14 }, { h: 'Vehicle', w: 13 },
     { h: 'Start', w: 7 }, { h: 'On route', w: 8 }, { h: 'End', w: 7 }, { h: 'Start odo', num: 1, fmt: INT, w: 10 }, { h: 'End odo', num: 1, fmt: INT, w: 10 },
-    { h: 'Odo KM', num: 1, fmt: KM, w: 8 }, { h: 'GPS KM', num: 1, fmt: KM, w: 8 }, { h: 'Visits', num: 1, fmt: INT, w: 7 },
+    { h: 'Odo KM', num: 1, fmt: KM, w: 8 }, { h: 'GPS KM', num: 1, fmt: KM, w: 8 }, { h: 'KM paid', num: 1, fmt: KM, w: 8 }, { h: 'KM correction', w: 24, wrap: true },
+    { h: 'Visits', num: 1, fmt: INT, w: 7 },
     { h: 'LSGDs visited', w: 28, wrap: true }, { h: 'Night halt', w: 14 },
     { h: 'TA ₹', num: 1, fmt: INR, w: 12 }, { h: 'Allowance (DA) ₹', num: 1, fmt: INR, w: 11 }, { h: 'Lodging ₹', num: 1, fmt: INR, w: 11 }, { h: 'Other ₹', num: 1, fmt: INR, w: 11 },
     { h: 'Requested ₹', num: 1, fmt: INR, w: 13 }, { h: 'Approved ₹', num: 1, fmt: INR, w: 13 },
@@ -204,17 +247,18 @@ export async function buildWorkbook(data, { title, by }) {
     return [
       isoDate(d.day), new Date(d.day + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short' }), name[d.tso_id],
       dayModeText(d), d.vehicle_no || '', time(d.start_at), time(d.route_at), time(d.end_at), d.start_odo, d.end_odo,
-      n(d.odo_km), n(d.gps_km), d.visits_count, vs.map((v) => v.lsgds?.name).join(', '),
+      n(d.odo_km), n(d.gps_km), n(d.ta_km), d.km_corrected != null ? `${d.km_corrected} km · ${d.km_correction_note || ''}` : '',
+      d.visits_count, vs.map((v) => v.lsgds?.name).join(', '),
       d.night_halt ? `Yes${d.halt_place ? ' · ' + d.halt_place : ''}` : 'No',
       n(d.ta_amount), n(d.da_amount), n(d.lodging_amount), n(d.other_amount), n(d.total_claimed), n(d.approved_amount),
       CLAIM_STATUS[d.status][0], d.zm_remark || '', d.ho_remark || '', istDay(d.paid_at), d.paid_ref || '',
       d.flags.map(flagText).join('; '), d.ho_flag ? 'Yes' : '',
     ]
-  }), { totals: [10, 11, 12, 15, 16, 17, 18, 19, 20] })
+  }), { totals: [10, 11, 12, 14, 17, 18, 19, 20, 21, 22] })
 
   // ---------- Request history (who did what, when)
   const EVL = { started: 'Day started', went_to_route: 'Went to route', ended: 'Day ended', bill_added: 'Bill added', bill_removed: 'Bill removed', submitted: 'Request submitted',
-    zm_verified: 'Verified by Zonal Manager', sent_back: 'Sent back', rejected: 'Rejected', reject_undone: 'Rejection undone', ho_approved: 'Approved by Head Office', paid: 'Paid',
+    zm_verified: 'Verified by Zonal Manager', sent_back: 'Sent back', rejected: 'Rejected', reject_undone: 'Rejection undone', km_corrected: 'KM corrected', ho_approved: 'Approved by Head Office', paid: 'Paid',
     ho_flagged: 'Flagged by Head Office', ho_unflagged: 'Flag removed by Head Office' }
   sheet('Request history', [
     { h: 'When', w: 17, ...DT }, { h: 'Request date', w: 12, ...D }, { h: 'Name', w: 20 }, { h: 'What happened', w: 28 }, { h: 'By', w: 20 },
@@ -247,6 +291,16 @@ export async function buildWorkbook(data, { title, by }) {
     ist(v.details_at), v.details_at ? v.discussion || '' : '(details not added yet)', v.outcome || '', v.interest_level ? INTEREST[v.interest_level - 1] : '', isoDate(v.next_followup_on),
     v.fraud_flags.map((f) => FLAG_TEXT[f] || f).join('; '), REVIEW[v.zm_status], v.zm_remark || '',
     istDay(v.ho_signed_at),
+  ]))
+
+  // ---------- LSGD status updates (work recorded without a check-in)
+  sheet('Status updates', [
+    { h: 'Recorded', w: 17, ...DT }, { h: 'Happened on', w: 12, ...D }, { h: 'Name', w: 20 }, { h: 'LSGD', w: 22 }, { h: 'District', w: 14 },
+    { h: 'How', w: 10 }, { h: 'People', num: 1, fmt: INT, w: 8 }, { h: 'What they said', w: 48, wrap: true }, { h: 'Next step', w: 26, wrap: true }, { h: 'Interest', w: 9 },
+  ], updates.map((u) => [
+    ist(u.created_at), isoDate(u.happened_on), name[u.tso_id] || '', u.lsgds?.name || '', u.lsgds?.districts?.name || '',
+    { visit: 'Visit', call: 'Call', whatsapp: 'WhatsApp', email: 'Email' }[u.mode] || u.mode,
+    u.contact_ids.length, u.discussion, u.outcome || '', u.interest_level ? INTEREST[u.interest_level - 1] : '',
   ]))
 
   // ---------- Follow-ups

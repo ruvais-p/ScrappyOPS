@@ -87,6 +87,24 @@ function ownActions(S, d, policy) {
   </section>`
 }
 
+// a reviewer fixes the km TA is paid on; the readings and photos stay as they are
+function kmCorrectBox(S, d) {
+  if (!S.kmOpen) return html`<button class="btn sm" data-act="kmOpen">${Icon('sliders', 16)} ${d.km_corrected != null ? 'Change the corrected km' : 'Correct km'}</button>`
+  return html`<div class="subcard" style="margin-top:8px">
+    <p class="small muted" style="margin-top:0">Enter the km TA should be paid on. The odometer readings and photos are kept as they are, and the correction is recorded in the history.</p>
+    <div class="grid2">
+      <label>KM to pay<input inputmode="numeric" data-bind="kmVal" data-live value="${S.kmVal}" placeholder="${d.odo_km ?? ''}"></label>
+      <label>Why<input data-bind="kmReason" value="${S.kmReason}" placeholder="e.g. End reading typed as 24150, photo shows 24105"></label>
+    </div>
+    ${errLine(S.kmErr)}
+    <div class="row wrap">
+      <button class="btn primary grow" ${S.kmBusy ? raw('disabled') : ''} data-act="kmSave">${S.kmBusy ? 'Saving…' : 'Save corrected km'}</button>
+      ${d.km_corrected != null ? html`<button class="btn" ${S.kmBusy ? raw('disabled') : ''} data-act="kmClear">Use odometer km</button>` : ''}
+      <button class="btn" data-act="kmCancel">Cancel</button>
+    </div>
+  </div>`
+}
+
 // the last rejection, and the step undoing it returns to (older rejections did not record it: they came from "submitted")
 const lastReject = (events) => events.filter((e) => e.event === 'rejected').at(-1)
 const undoTarget = (events) => { const e = lastReject(events); return (e && e.meta && e.meta.from) || 'submitted' }
@@ -135,6 +153,7 @@ function timeline(events, ho) {
       return html`<li class="${tone ? 'tl-' + tone : ''}">
         <b>${EVENT_LABEL[e.event] || e.event}</b>${e.amount != null && Number(e.amount) > 0 ? html`<span> · ${fmtINR(e.amount)}</span>` : ''}
         <span class="muted small"> · ${(e.actor && e.actor.full_name) || 'System'} · ${fmtDate(e.at)} ${fmtTime(e.at)}</span>
+        ${e.event === 'km_corrected' && e.meta ? html`<div class="small">${e.meta.cleared ? `Back to the odometer km (${e.meta.to ?? '—'} km)` : `${e.meta.from ?? '—'} km → ${e.meta.to} km`}</div>` : ''}
         ${e.note ? html`<div class="small">${e.note}</div>` : ''}
         ${e.meta && e.meta.category ? html`<div class="small muted">${CATEGORIES[e.meta.category] && CATEGORIES[e.meta.category].label}${e.meta.bill === false ? ' · no bill photo' : ''}</div>` : ''}
       </li>`
@@ -196,6 +215,7 @@ export default {
     daText: '', daBusy: false, daErr: '', halt: false, place: '', note: '',
     // reviewer fields
     amount: '', remark: '', fOpen: false, fReason: '', fBusy: false, fErr: '',
+    kmOpen: false, kmVal: '', kmReason: '', kmBusy: false, kmErr: '',
     // bill sheets
     photo: null, billNo: '', cat: 'parking_toll', amountX: '', desc: '', from: '', to: '', sErr: '', sBusy: false,
   }),
@@ -266,6 +286,8 @@ export default {
           <div class="sum-row"><span>Odometer</span><b>${kmText(d.odo_km)}</b></div>
           <div class="sum-row"><span>GPS route<small>${d.route_at ? 'left for route' : 'start'} → ${S.visits.length} visit${S.visits.length === 1 ? '' : 's'} → end, by road (est.)</small></span><b>${kmText(d.gps_km)}</b></div>
           ${gpsLimit != null && d.odo_km != null ? html`<p class="small ${d.odo_km > gpsLimit ? 'text-bad' : 'muted'}" style="margin:0">${d.odo_km > gpsLimit ? `Odometer is ${Math.round(d.odo_km - d.gps_km)} km more than the route. Ask about the extra travel.` : 'Odometer km matches the route.'}</p>` : ''}
+          ${d.km_corrected != null ? html`<div class="sum-row total"><span>KM paid (corrected)<small>${d.km_correction_note || ''}</small></span><b>${kmText(d.km_corrected)}</b></div>` : ''}
+          ${!own && d.end_at && (ho ? ['open', 'submitted', 'zm_approved'] : ['open', 'submitted']).includes(d.status) ? kmCorrectBox(S, d) : ''}
         </div>` : ''}
       </section>
 
@@ -349,6 +371,14 @@ export default {
       if (!confirm(`Undo this rejection? The request goes back to "${CLAIM_STATUS[back][0]}".`)) return
       return updateDay(this, { status: back }, 'Rejection undone')
     },
+    kmOpen() { const d = this.S.d; this.set({ kmOpen: true, kmErr: '', kmReason: '', kmVal: String(d.km_corrected ?? d.odo_km ?? '') }) },
+    kmCancel() { this.set({ kmOpen: false }) },
+    kmSave() {
+      const v = this.S.kmVal.trim()
+      if (!/^\d{1,4}$/.test(v)) return this.set({ kmErr: 'Enter the km as a whole number.' })
+      return saveKm(this, Number(v))
+    },
+    kmClear() { return saveKm(this, null) },
     flagOpen() { this.set({ fOpen: true }) },
     flagCancel() { this.set({ fOpen: false, fErr: '' }) },
     async flagGo() {
@@ -430,6 +460,20 @@ async function updateDay(sc, patch, msg) {
   if (error) return sc.set({ err: errText(error) })
   if (msg) toast(msg)
   await changed(sc)
+}
+
+async function saveKm(sc, km) {
+  const S = sc.S
+  if (!S.kmReason.trim()) return sc.set({ kmErr: 'Write why the km is corrected.' })
+  sc.set({ kmBusy: true, kmErr: '' })
+  const { error } = await supabase.rpc('correct_km', { p_day: S.d.id, p_km: km, p_reason: S.kmReason.trim() })
+  sc.set({ kmBusy: false })
+  if (error) return sc.set({ kmErr: errText(error) })
+  toast(km == null ? 'Back to the odometer km' : `KM corrected to ${km}`)
+  sc.set({ kmOpen: false })
+  await changed(sc)
+  // the amount to verify follows the new total
+  sc.set({ amount: String(payable(sc.S.d)) })
 }
 
 async function changed(sc) {

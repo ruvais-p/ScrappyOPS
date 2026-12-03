@@ -248,6 +248,35 @@ class ClaimTests(KwdCase):
         fin = self.ho.update("field_days", {"status": "ho_approved"}, [["eq", "id", d["id"]]], select="status, approved_amount")[0]
         self.assertEqual(fin, {"status": "ho_approved", "approved_amount": 200})
 
+    def test_a_reviewer_corrects_the_km(self):
+        d = self.ready_request(odo_end=1140)                                                            # 140 km typed; should have been 40
+        self.assertEqual(d["ta_amount"], 140 * 3.5)
+        self.tso.fails("Only a Zonal Manager or Head Office", self.tso.rpc, "correct_km", p_day=d["id"], p_km=40, p_reason="mine")
+        self.zm.fails("Write why", self.zm.rpc, "correct_km", p_day=d["id"], p_km=40, p_reason=" ")
+        self.zm2.fails("Not your team", self.zm2.rpc, "correct_km", p_day=d["id"], p_km=40, p_reason="typo")
+        self.zm.fails("between 0 and 2000", self.zm.rpc, "correct_km", p_day=d["id"], p_km=5000, p_reason="typo")
+        out = self.zm.rpc("correct_km", p_day=d["id"], p_km=40, p_reason="End reading typed as 1140, photo shows 1040")
+        self.assertEqual((out["km_corrected"], out["ta_km"], out["ta_amount"], out["end_odo"], out["odo_km"]), (40, 40, 140, 1140, 140))   # readings stay as evidence
+        self.assertIn("km_corrected", out["flags"])
+        self.tso.fails("submitted and locked", self.tso.update, "field_days", {"km_corrected": 999}, [["eq", "id", d["id"]]])
+        ev = self.zm.select("claim_events", "event, meta, note", [["eq", "day_id", d["id"]]], order=[["id", True]])[-1]
+        self.assertEqual((ev["event"], ev["meta"]["from"], ev["meta"]["to"]), ("km_corrected", 140, 40))
+        # verified by the ZM, then Head Office corrects it down further: the verified amount can't exceed the new total
+        self.zm.update("field_days", {"status": "zm_approved"}, [["eq", "id", d["id"]]])
+        self.zm.fails("Only Head Office can correct", self.zm.rpc, "correct_km", p_day=d["id"], p_km=20, p_reason="again")
+        out = self.ho.rpc("correct_km", p_day=d["id"], p_km=20, p_reason="Route was 20 km")
+        self.assertEqual((out["ta_amount"], out["total_claimed"], out["approved_amount"]), (70, 170, 170))
+        out = self.ho.rpc("correct_km", p_day=d["id"], p_km=None, p_reason="Back to the odometer")
+        self.assertEqual((out["km_corrected"], out["ta_km"]), (None, 140))
+        self.assertNotIn("km_corrected", out["flags"])
+
+    def test_km_cannot_be_corrected_on_your_own_request_or_without_a_vehicle(self):
+        own = self.ready_request(self.zm)
+        self.zm.fails("your own request", self.zm.rpc, "correct_km", p_day=own["id"], p_km=10, p_reason="x")
+        bus = self.start_day(self.tso, mode="public_transport")
+        self.end_day(self.tso, bus, odo=None, photo=False)
+        self.ho.fails("no km to correct", self.ho.rpc, "correct_km", p_day=bus["id"], p_km=10, p_reason="x")
+
     def test_a_managers_own_request_goes_to_head_office(self):
         d = self.ready_request(self.zm)
         self.zm.fails("submitted and locked", self.zm.update, "field_days", {"status": "ho_approved"}, [["eq", "id", d["id"]]])           # their own request: locked for them
