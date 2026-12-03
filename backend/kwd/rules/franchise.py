@@ -55,6 +55,7 @@ class FrFranchises(Rules):
 class FrProductCategories(FrFranchises):
     """The kinds of product (Digester, Inoculum ...). Head Office can add more; a product points at one of them."""
     api = "fr_product_categories"
+    audit = ("INSERT", "UPDATE", "DELETE")
     defaults = {"sort": 0}
 
     def before_insert(self, ctx, new):
@@ -72,9 +73,18 @@ class FrProductCategories(FrFranchises):
         new["sort"] = fetch_one("select coalesce(max(sort), 0) + 1 as s from kwd_fr_product_categories")["s"]
         return new
 
+    def delete_using(self, ctx, S, a):
+        return S.is_ho()
+
+    def before_delete(self, ctx, old):
+        n = fetch_one("select count(*) as n from kwd_fr_products where category = %(k)s", {"k": old["key"]})["n"]
+        if n:
+            raise ApiError(f"{n} product{'s are' if n > 1 else ' is'} in {old['name']}. Delete or move {'them' if n > 1 else 'it'} first.")
+
 
 class FrProducts(FrFranchises):
     api = "fr_products"
+    audit = ("INSERT", "UPDATE", "DELETE")
     defaults = {"is_active": True, "unit": "unit", "needs_install": False, "sort": 0}
 
     def before_insert(self, ctx, new):
@@ -128,6 +138,19 @@ class FrProducts(FrFranchises):
                 raise ApiError("Enter a non-negative list price")
         return new
 
+    def delete_using(self, ctx, S, a):
+        return S.is_ho()
+
+    def before_delete(self, ctx, old):
+        """A product added by mistake goes. Once it is on a bill, in stock, on a lead or a target, it stays: switch it off instead."""
+        n = fetch_one("select (select count(*) from kwd_fr_sale_items where product_id = %(p)s) + (select count(*) from kwd_tc_sale_items where product_id = %(p)s) as bills, "
+                      "(select count(*) from kwd_fr_stock_moves where product_id = %(p)s) + (select count(*) from kwd_tc_stock_moves where product_id = %(p)s) as stock, "
+                      "(select count(*) from kwd_fr_leads where product_id = %(p)s) + (select count(*) from kwd_fr_presentations where %(p)s = any(product_ids)) as leads, "
+                      "(select count(*) from kwd_fr_targets where product_id = %(p)s) as targets", {"p": old["id"]})
+        used = [w for k, w in (("bills", "on bills"), ("stock", "in stock records"), ("leads", "on leads"), ("targets", "in targets")) if n[k]]
+        if used:
+            raise ApiError(f"{old['name']} is {', '.join(used)}, so it can't be deleted. Switch it off instead.")
+
 
 class FrCompanySettings(Rules):
     api = "fr_company_settings"
@@ -154,7 +177,14 @@ class FrCompanySettings(Rules):
 
 class FrMeetings(Rules):
     api = "fr_meetings"
-    audit = ("INSERT", "UPDATE")
+    audit = ("INSERT", "UPDATE", "DELETE")
+
+    def delete_using(self, ctx, S, a):
+        return S.is_ho()
+
+    def before_delete(self, ctx, old):
+        if old["status"] != "scheduled":
+            raise ApiError("This meeting is complete, so it stays in the record.")
     defaults = {"status": "scheduled", "created_at": lambda c: now()}
 
     def insert_check(self, ctx, S, P, new):
@@ -213,7 +243,19 @@ class FrTargets(Rules):
 # ---------------------------------------------------------------------------------------------- leads
 class FrLeads(Rules):
     api = "fr_leads"
-    audit = ("INSERT", "UPDATE")
+    audit = ("INSERT", "UPDATE", "DELETE")
+
+    def delete_using(self, ctx, S, a):
+        return S.is_ho()
+
+    def before_delete(self, ctx, old):
+        """A lead given by mistake goes while the franchisee has not worked it; once they have, it stays."""
+        if old["status"] != "new" or old["last_update_at"] is not None:
+            raise ApiError("The franchisee has already worked on this lead, so it can't be deleted.")
+        if fetch_one("select (select count(*) from kwd_fr_presentations where lead_id = %(l)s) + (select count(*) from kwd_fr_sales where lead_id = %(l)s) as n",
+                     {"l": old["id"]})["n"]:
+            raise ApiError("This lead has a presentation or a sale, so it can't be deleted.")
+        fetch("delete from kwd_fr_lead_events where lead_id = %(l)s returning 1", {"l": old["id"]})
     defaults = {"status": "new", "assigned_at": lambda c: now(), "created_at": lambda c: now()}
 
     def insert_check(self, ctx, S, P, new):
@@ -438,7 +480,20 @@ class FrSales(Rules):
 # ---------------------------------------------------------------------------------------------- stock
 class FrStockMoves(Rules):
     api = "fr_stock_moves"
+    audit = ("INSERT", "DELETE")
     defaults = {"created_at": lambda c: now()}
+
+    def delete_using(self, ctx, S, a):
+        return S.is_ho()
+
+    def before_delete(self, ctx, old):
+        """Head Office removes a stock entry typed by mistake. Sale movements are the system's, and stock never goes below zero."""
+        if old["kind"] in ("sale", "sale_cancel") or old["sale_id"] is not None:
+            raise ApiError("Sales move stock automatically. Cancel the sale instead.")
+        lock_stock(old["franchise_id"], old["product_id"])
+        cur = on_hand(old["franchise_id"], old["product_id"])
+        if cur - old["qty"] < 0:
+            raise ApiError(f"Deleting this entry would take stock below zero (on hand: {cur}).")
 
     def insert_check(self, ctx, S, P, new):
         return ctx.role in (HO, FR) and new.get("kind") in ("opening", "received", "damaged", "returned", "count_adjust")

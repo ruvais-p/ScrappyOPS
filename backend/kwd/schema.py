@@ -37,7 +37,8 @@ TABLES = {
                                           "end_at:ts end_lat:f end_lng:f end_acc:f end_odo:i end_photo:t night_halt:b halt_place:t tso_note:t visits_count:i gps_km:n "
                                           "odo_km:i ta_km:n ta_amount:n da_amount:n lodging_amount:n other_amount:n total_claimed:n flags:a status:t submitted_at:ts "
                                           "approved_amount:n zm_by:u zm_at:ts zm_remark:t ho_by:u ho_at:ts ho_remark:t paid_by:u paid_at:ts paid_ref:t created_at:ts "
-                                          "payment_id:u ho_flag:b ho_flag_by:u ho_flag_at:ts da_requested:n work_mode:t route_at:ts route_lat:f route_lng:f route_acc:f"), {"total_claimed"}),
+                                          "payment_id:u ho_flag:b ho_flag_by:u ho_flag_at:ts da_requested:n work_mode:t route_at:ts route_lat:f route_lng:f route_acc:f "
+                                          "km_corrected:i km_corrected_by:u km_corrected_at:ts km_correction_note:t"), {"total_claimed"}),
     "expense_items": ("kwd_expense_items", cols("id:u day_id:u tso_id:u category:t amount:n description:t from_place:t to_place:t bill_no:t bill_path:t bill_hash:t flags:a created_at:ts"), set()),
     "claim_events": ("kwd_claim_events", cols("id:i day_id:u actor:u event:t amount:n note:t meta:j at:ts"), set()),
     "fr_franchises": ("kwd_fr_franchises", cols("id:u user_id:u business_name:t district_id:i territory:t address:t gstin:t is_active:b created_at:ts"), set()),
@@ -94,7 +95,7 @@ FKS = [
     ("expense_policy", "updated_by", "profiles", "expense_policy_updated_by_fkey"),
     ("field_days", "ho_by", "profiles", "field_days_ho_by_fkey"), ("field_days", "ho_flag_by", "profiles", "field_days_ho_flag_by_fkey"),
     ("field_days", "paid_by", "profiles", "field_days_paid_by_fkey"), ("field_days", "payment_id", "expense_payments", "field_days_payment_id_fkey"),
-    ("field_days", "tso_id", "profiles", "field_days_tso_id_fkey"), ("field_days", "zm_by", "profiles", "field_days_zm_by_fkey"),
+    ("field_days", "tso_id", "profiles", "field_days_tso_id_fkey"), ("field_days", "km_corrected_by", "profiles", "field_days_km_corrected_by_fkey"), ("field_days", "zm_by", "profiles", "field_days_zm_by_fkey"),
     ("followups", "assigned_to", "profiles", "followups_assigned_to_fkey"), ("followups", "contact_id", "contacts", "followups_contact_id_fkey"),
     ("followups", "lsgd_id", "lsgds", "followups_lsgd_id_fkey"), ("followups", "opportunity_id", "opportunities", "followups_opportunity_id_fkey"),
     ("followups", "visit_id", "visits", "followups_visit_id_fkey"),

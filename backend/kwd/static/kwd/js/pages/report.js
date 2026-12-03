@@ -4,7 +4,7 @@ import { Icon } from '../ui.js'
 import { istDate, addDays } from '../lib.js'
 import { Sheet, errLine } from '../kit.js'
 
-function presets(today) {
+export function presets(today) {
   const [y, m] = today.split('-').map(Number)
   const monthStart = today.slice(0, 8) + '01'
   const lastStart = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 10)

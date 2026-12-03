@@ -34,7 +34,20 @@ def add_stock_move(actor, product_id, qty, kind, sale_id=None, note=None, ref_no
 
 class TcStockMoves(Rules):
     api = "tc_stock_moves"
+    audit = ("INSERT", "DELETE")
     defaults = {"created_at": lambda c: now()}
+
+    def delete_using(self, ctx, S, a):
+        return S.is_ho()
+
+    def before_delete(self, ctx, old):
+        """Head Office removes a stock entry typed by mistake. Bill movements are the system's, and stock never goes below zero."""
+        if old["kind"] in ("sale", "sale_cancel") or old["sale_id"] is not None:
+            raise ApiError("Bills move stock automatically. Cancel the bill instead.")
+        lock_stock(old["product_id"])
+        cur = on_hand(old["product_id"])
+        if cur - old["qty"] < 0:
+            raise ApiError(f"Deleting this entry would take stock below zero (on hand: {cur}).")
 
     def insert_check(self, ctx, S, P, new):
         return ctx.role == HO and new.get("kind") in ("opening", "received", "damaged", "returned", "count_adjust")
@@ -62,7 +75,17 @@ def uu(P, v):
 
 class TcLeads(Rules):
     api = "tc_leads"
-    audit = ("INSERT", "UPDATE")
+    audit = ("INSERT", "UPDATE", "DELETE")
+
+    def delete_using(self, ctx, S, a):
+        return S.is_ho()
+
+    def before_delete(self, ctx, old):
+        """A lead added by mistake goes while it is uncalled; once a telecaller has called it, the calls stay."""
+        if old["status"] != "new" or old["last_call_at"] is not None:
+            raise ApiError("This lead has already been called, so it can't be deleted.")
+        if fetch_one("select count(*) as n from kwd_tc_sales where lead_id = %(l)s", {"l": old["id"]})["n"]:
+            raise ApiError("This lead has a bill, so it can't be deleted.")
     defaults = {"status": "new", "created_at": lambda c: now()}
 
     def insert_check(self, ctx, S, P, new):

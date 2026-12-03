@@ -14,7 +14,7 @@ const FLAG_HELP = {
   high_volume_day: 'This TSO checked in more than 8 times today.',
 }
 const STATUS = { pending: ['Waiting', ''], verified: ['Verified', 'ok'], flagged: ['Flagged', 'warn'], rejected: ['Rejected', 'bad'] }
-const SELECT = `*, tso:profiles!visits_tso_id_fkey(full_name),
+const SELECT = `*, tso:profiles!visits_tso_id_fkey(full_name), reviewer:profiles!visits_zm_reviewed_by_fkey(full_name),
   lsgds(id, name, type, office_lat, office_lng, districts(name)),
   visit_contacts(contacts(id, name, designation, phone, verified_at))`
 const maps = (lat, lng) => `https://maps.google.com/?q=${lat},${lng}`
@@ -147,7 +147,7 @@ export default {
       </div>
       ${S.err ? html`<p class="error">${S.err}</p>` : ''}
       ${!S.rows ? Loading('Loading visits…') : S.rows.length === 0
-        ? Empty(S.filter === 'reviewed' ? 'No reviewed visits in the last 30 days.' : 'Nothing waiting. Every visit has been reviewed.')
+        ? Empty(S.filter === 'reviewed' ? 'No visits reviewed in the last 30 days.' : 'Nothing waiting. Every visit has been reviewed.')
         : html`<div class="review-grid">
           <ul class="list" style="align-content:start">${S.rows.map((v) => {
             const [label, tone] = STATUS[v.zm_status]
@@ -158,6 +158,7 @@ export default {
                 <div class="muted small">${(v.tso && v.tso.full_name) || '—'} · ${fmtDate(v.check_in_at)} ${fmtTime(v.check_in_at)}</div>
                 ${v.fraud_flags.length > 0 ? html`<div class="small text-warn">${v.fraud_flags.length} flag${v.fraud_flags.length > 1 ? 's' : ''}</div>` : ''}
                 ${!v.details_at ? html`<div class="small text-warn">Details not added</div>` : ''}
+                ${S.filter === 'reviewed' && v.zm_reviewed_at ? html`<div class="small muted">Reviewed ${fmtDate(v.zm_reviewed_at)} ${fmtTime(v.zm_reviewed_at)}${v.reviewer ? ` by ${v.reviewer.full_name}` : ''}</div>` : ''}
               </div>
               <span class="pill ${tone}">${label}</span></button></li>`
           })}</ul>
@@ -173,9 +174,10 @@ export default {
     },
     async load(keepId) {
       const S = this.S, { profile } = this.ctx
-      let q = supabase.from('visits').select(SELECT).order('check_in_at', { ascending: S.filter !== 'reviewed' }).limit(100)
-      if (S.filter === 'reviewed') q = q.neq('zm_status', 'pending').gte('check_in_at', new Date(Date.now() - 30 * 864e5).toISOString())
-      else q = q.eq('zm_status', 'pending')
+      let q = supabase.from('visits').select(SELECT).limit(100)
+      // reviewed = decided in the last 30 days, newest decision first, however old the visit itself is
+      if (S.filter === 'reviewed') q = q.neq('zm_status', 'pending').gte('zm_reviewed_at', new Date(Date.now() - 30 * 864e5).toISOString()).order('zm_reviewed_at', { ascending: false })
+      else q = q.eq('zm_status', 'pending').order('check_in_at', { ascending: true })
       if (S.filter === 'flagged') q = q.neq('fraud_flags', '{}')
       if (S.tso) q = q.eq('tso_id', S.tso)
       q = q.neq('tso_id', profile.id) // your own visits are reviewed by Head Office

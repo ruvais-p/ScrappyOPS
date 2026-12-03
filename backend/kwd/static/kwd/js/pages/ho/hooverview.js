@@ -13,19 +13,20 @@ export default {
   async init() {
     loadTeam(this.ctx.profile).then((t) => this.set({ team: t.team }))
     const monthStart = istDate().slice(0, 8) + '01'
-    const [dist, lsgds, visits, opps, staff, ud] = await Promise.all([
+    const [dist, lsgds, visits, opps, staff, ud, days] = await Promise.all([
       supabase.from('districts').select('id, name').order('name'),
       supabase.from('lsgds').select('id, district_id, office_lat'),
       supabase.from('visits').select('id, tso_id, lsgd_id, check_in_at, fraud_flags, zm_status, zm_reviewed_by, ho_signed_at, lsgds(district_id)').gte('check_in_at', istStartISO(monthStart)),
       supabase.from('opportunities').select('lsgd_id, stage, expected_units, expected_value, probability, lsgds(district_id)').eq('financial_year', financialYear()),
       supabase.from('profiles').select('id, full_name, role, manager_id, is_active'),
       supabase.from('user_districts').select('user_id, district_id'),
+      supabase.from('field_days').select('tso_id, work_mode, route_at').eq('day', istDate()),
     ])
-    const e = [dist, lsgds, visits, opps, staff, ud].find((x) => x.error)
+    const e = [dist, lsgds, visits, opps, staff, ud, days].find((x) => x.error)
     if (e) return this.set({ err: errText(e.error) })
     // older pending reviews matter even before this month
     const backlog = await supabase.from('visits').select('id, check_in_at, lsgds(district_id)').eq('zm_status', 'pending')
-    this.set({ d: { dist: dist.data, lsgds: lsgds.data, visits: visits.data, opps: opps.data, staff: staff.data, ud: ud.data, backlog: backlog.data || [] } })
+    this.set({ d: { dist: dist.data, lsgds: lsgds.data, visits: visits.data, opps: opps.data, staff: staff.data, ud: ud.data, days: days.data, backlog: backlog.data || [] } })
   },
   view(S) {
     if (S.err) return html`<p class="error">${S.err}</p>`
@@ -36,6 +37,9 @@ export default {
     const vToday = d.visits.filter((v) => v.check_in_at >= todayISO)
     const activeToday = new Set(vToday.map((v) => v.tso_id)).size
     const tsos = d.staff.filter((s) => s.role === 'tso' && s.is_active)
+    const field = d.staff.filter((s) => ['tso', 'zonal_manager'].includes(s.role) && s.is_active)
+    const startedToday = d.days.filter((x) => field.some((s) => s.id === x.tso_id))
+    const homeToday = startedToday.filter((x) => x.work_mode === 'home' && !x.route_at).length
     const toSign = d.visits.filter((v) => v.zm_status === 'verified' && !v.ho_signed_at).length
     const open = d.opps.filter((o) => o.stage !== 'lost' && !WON.includes(o.stage))
     const won = d.opps.filter((o) => WON.includes(o.stage))
@@ -80,9 +84,10 @@ export default {
 
     return html`${PageHead({ label: 'Head Office · All Kerala', title: 'Statewide overview',
         sub: `${new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' })} · visit numbers are for this month`,
-        actions: html`<button class="btn" data-act="goto" data-page="fraud">${Icon('shield', 18)} Fraud check</button><button class="btn primary" data-act="goto" data-page="signoff">${Icon('check', 18)} Sign off visits</button>` })}
+        actions: html`<button class="btn" data-act="goto" data-page="activity">${Icon('clock', 18)} Staff activity</button><button class="btn" data-act="goto" data-page="fraud">${Icon('shield', 18)} Fraud check</button><button class="btn primary" data-act="goto" data-page="signoff">${Icon('check', 18)} Sign off visits</button>` })}
       <div class="stats">
-        ${Stat({ label: 'Visits today', value: vToday.length, sub: `${activeToday} of ${tsos.length} TSOs in the field` })}
+        ${Stat({ label: 'Started the day', value: `${startedToday.length}/${field.length}`, sub: `${homeToday} working from home · TSOs and ZMs` })}
+        ${Stat({ label: 'Visits today', value: vToday.length, sub: `${activeToday} of ${tsos.length} TSOs visited an LSGD` })}
         ${Stat({ lead: true, label: 'Waiting for HO sign-off', value: toSign, tone: toSign ? 'warn' : '', sub: `${d.backlog.length} still with ZMs${oldestDays ? `, oldest ${oldestDays} d` : ''}` })}
         ${Stat({ label: `Open pipeline ${financialYear()}`, value: fmtINR(pipeline), sub: `Likely ${fmtINR(likely)}` })}
         ${Stat({ label: 'Units ordered', value: wonUnits.toLocaleString('en-IN'), sub: fmtINR(wonUnits * UNIT_PRICE), tone: 'ok' })}

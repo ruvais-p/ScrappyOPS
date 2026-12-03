@@ -4,6 +4,8 @@ import { fmtDate, fmtTime } from '../../../lib.js'
 import { Sheet, errLine } from '../../../kit.js'
 import { MOVE_KIND } from '../../../fr.js'
 
+const MANUAL = ['opening', 'received', 'damaged', 'returned', 'count_adjust']   // typed in by a person; sales move stock themselves
+
 function dispatchSheet(S, frs, prods) {
   return Sheet({ title: 'Dispatch stock to a franchisee', close: 'closeSend', body: html`
     <p class="muted small" style="margin-top:0">This adds the units to their stock straight away.</p>
@@ -52,7 +54,8 @@ export default {
           ${shown.length === 0 ? Empty('Nothing here.') : html`<ul class="list">${shown.map((m) => html`<li><div class="item">
             <div class="grow"><div class="title">${byId[m.product_id] && byId[m.product_id].name}</div>
               <div class="muted small">${MOVE_KIND[m.kind]}${m.ref_no ? ` · ${m.ref_no}` : ''}${m.note ? ` · ${m.note}` : ''}</div></div>
-            <div style="text-align:right"><b>${m.qty > 0 ? `+${m.qty}` : m.qty}</b><div class="muted small">${fmtDate(m.created_at)}, ${fmtTime(m.created_at)}</div></div></div></li>`)}</ul>`}
+            <div style="text-align:right"><b>${m.qty > 0 ? `+${m.qty}` : m.qty}</b><div class="muted small">${fmtDate(m.created_at)}, ${fmtTime(m.created_at)}</div></div>
+            ${MANUAL.includes(m.kind) ? html`<button class="btn sm danger" data-act="delMove" data-id="${m.id}">Delete</button>` : ''}</div></li>`)}</ul>`}
         </section>
         ${S.send ? hoAddSheet(S, prods) : ''}`
     }
@@ -79,7 +82,8 @@ export default {
         ${shown.length === 0 ? Empty('Nothing here.') : html`<ul class="list">${shown.map((m) => html`<li><div class="item">
           <div class="grow"><div class="title">${fname(m.franchise_id)} · ${byId[m.product_id] && byId[m.product_id].name}</div>
             <div class="muted small">${MOVE_KIND[m.kind]}${m.ref_no ? ` · ${m.ref_no}` : ''}${m.note ? ` · ${m.note}` : ''}</div></div>
-          <div style="text-align:right"><b>${m.qty > 0 ? `+${m.qty}` : m.qty}</b><div class="muted small">${fmtDate(m.created_at)}, ${fmtTime(m.created_at)}</div></div></div></li>`)}</ul>`}
+          <div style="text-align:right"><b>${m.qty > 0 ? `+${m.qty}` : m.qty}</b><div class="muted small">${fmtDate(m.created_at)}, ${fmtTime(m.created_at)}</div></div>
+          ${MANUAL.includes(m.kind) && m.created_by !== (frs.find((f) => f.id === m.franchise_id) || {}).user_id ? html`<button class="btn sm danger" data-act="delMove" data-id="${m.id}">Delete</button>` : ''}</div></li>`)}</ul>`}
       </section>
       ${S.send ? dispatchSheet(S, frs, prods) : ''}`
   },
@@ -94,6 +98,14 @@ export default {
     openSend() { this.set({ send: true, fid: '', rows: [{ product_id: '', qty: '' }], ref: '', serr: '' }) },
     closeSend() { this.set({ send: false }) },
     addRow() { this.set({ rows: [...this.S.rows, { product_id: '', qty: '' }] }) },
+    async delMove(el) {
+      const m = this.S.moves.find((x) => x.id === el.dataset.id), { byId } = this.ctx.data
+      if (!confirm(`Delete this stock entry (${m.qty > 0 ? '+' : ''}${m.qty} ${byId[m.product_id] ? byId[m.product_id].name : ''})? The stock on hand changes back.`)) return
+      const { error } = await supabase.from(this.S.mode === 'ho' ? 'tc_stock_moves' : 'fr_stock_moves').delete().eq('id', m.id)
+      if (error) return toast(errText(error), 'bad')
+      toast('Stock entry deleted')
+      await this.actions.load.call(this)
+    },
     async load() {
       if (this.S.mode === 'ho') {
         const [s, m] = await Promise.all([

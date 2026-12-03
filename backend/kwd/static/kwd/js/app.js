@@ -12,6 +12,7 @@ const TSO_TABS = [
 ]
 const ZM_TABS = [
   { id: 'overview', label: 'Overview', icon: 'dashboard' },
+  { id: 'activity', label: 'Team activity', icon: 'clock' },
   { id: 'review', label: 'Review', icon: 'review', countKey: 'review' },
   { id: 'claims', label: 'TA / DA', icon: 'rupee', countKey: 'claims' },
   { id: 'plan', label: 'Plan', icon: 'calendar' },
@@ -21,6 +22,7 @@ const ZM_TABS = [
 // Head Office: the phone tab bar shows the first five; the desktop sidebar shows all
 const HO_TABS = [
   { id: 'overview', label: 'Overview', icon: 'dashboard' },
+  { id: 'activity', label: 'Staff activity', icon: 'clock' },
   { id: 'signoff', label: 'Sign-off', icon: 'check', countKey: 'signoff' },
   { id: 'claims', label: 'TA / DA', icon: 'rupee', countKey: 'claims' },
   { id: 'fraud', label: 'Fraud check', icon: 'alert' },
@@ -45,6 +47,7 @@ const FIELD = {
 }
 const MANAGER = {
   review: def('./pages/zm/review.js'),
+  activity: def('./pages/zm/activity.js'),
   plan: def('./pages/zm/plan.js'),
   zlsgds: def('./pages/zm/zmlsgds.js'),
   calls: def('./pages/zm/callbacks.js'),
@@ -81,7 +84,7 @@ function startShell(root, { profile, kind, onSwitch }) {
     const active = activeTab()
     if (mgr) {
       const groups = ho
-        ? [{ label: 'Head Office', items: HO_TABS.slice(0, 7) }, { label: 'Zone tools', items: HO_TABS.slice(7) }]
+        ? [{ label: 'Head Office', items: HO_TABS.slice(0, 8) }, { label: 'Zone tools', items: HO_TABS.slice(8) }]
         : [{ label: 'My zone', items: [...ZM_TABS, { id: 'visit', label: 'Log my visit', icon: 'camera' }, { id: 'work', label: 'My day & requests', icon: 'clock' }] }]
       patch(el('side'), SideNav({ brand: `Field · ${roleLabel}`, groups, active, counts: state.counts, profile, roleLabel, onSwitch }))
     }
