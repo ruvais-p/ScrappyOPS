@@ -11,7 +11,7 @@ from core import auth
 from core.api.views import Encoder
 from core.models import ImmutableError
 from core.services.common import ApiError, fetch_one
-from kwd import functions, invoice_pdf, storage
+from kwd import functions, history, invoice_pdf, storage
 from kwd.engine import run_query
 from kwd.rules import RULES, days, franchise, telecaller
 from kwd.scope import HO, KCtx, ZM
@@ -97,6 +97,8 @@ def query(request, ctx):
 ACTIONS = {
     "pay_month": lambda ctx, a: days.pay_month(ctx, a.get("p_tso"), a.get("p_month"), a.get("p_ref"), a.get("p_note")),
     "flag_day": lambda ctx, a: days.flag_day(ctx, a.get("p_day"), a.get("p_flag"), a.get("p_reason")),
+    "lsgd_history": lambda ctx, a: history.lsgd_history(ctx, a.get("p_lsgd")),
+    "lsgds_history": lambda ctx, a: history.lsgds_history(ctx, a.get("p_lsgds")),
     "correct_km": lambda ctx, a: days.correct_km(ctx, a.get("p_day"), a.get("p_km"), a.get("p_reason")),
     "fr_record_sale": lambda ctx, a: franchise.record_sale(ctx, **{k: v for k, v in a.items()}),
     "fr_cancel_sale": lambda ctx, a: franchise.cancel_sale(ctx, a.get("p_sale"), a.get("p_reason")),
