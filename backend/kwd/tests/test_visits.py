@@ -222,3 +222,34 @@ class VisitTests(KwdCase):
         self.tso2.fails("row-level security", self.tso2.insert, "opportunities", {"lsgd_id": self.lsgd, "financial_year": "2027-28"})
         up = self.zm.update("opportunities", {"stage": "demo_done"}, [["eq", "id", o["id"]]], select="stage, updated_at")[0]
         self.assertEqual(up["stage"], "demo_done")
+
+    def test_lsgd_history_shows_every_change_to_whoever_can_see_the_lsgd(self):
+        c = self.contact(self.tso)
+        self.tso.update("contacts", {"phone": "9446099999"}, [["eq", "id", c["id"]]])
+        self.tso.insert("lsgd_updates", {"lsgd_id": self.lsgd, "happened_on": "2026-06-10", "mode": "call", "contact_ids": [c["id"]],
+                                         "discussion": "Secretary wants 150 units in next year's plan.", "interest_level": 4})
+        h = self.zm.rpc("lsgd_history", p_lsgd=str(self.lsgd))
+        kinds = [(e["table"], e["action"]) for e in h["entries"]]
+        self.assertIn(("contacts", "INSERT"), kinds)
+        self.assertIn(("lsgd_updates", "INSERT"), kinds)
+        edit = next(e for e in h["entries"] if e["table"] == "contacts" and e["action"] == "UPDATE")
+        self.assertEqual(edit["after"], {"phone": "9446099999"})                       # only what changed
+        self.assertEqual(edit["actor_name"], "Tina Officer")
+        self.assertEqual(h["names"][c["id"]], c["name"])
+        self.assertEqual(len(self.ho.rpc("lsgd_history", p_lsgd=str(self.lsgd))["entries"]), len(h["entries"]))
+        # not their district: they learn nothing
+        self.zm2.fails("LSGD not found", self.zm2.rpc, "lsgd_history", p_lsgd=str(self.lsgd))
+        self.tso2.fails("LSGD not found", self.tso2.rpc, "lsgd_history", p_lsgd=str(self.lsgd))
+        self.fr.fails("LSGD not found", self.fr.rpc, "lsgd_history", p_lsgd=str(self.lsgd))
+        self.zm.fails("LSGD not found", self.zm.rpc, "lsgd_history", p_lsgd="not-a-uuid")
+
+    def test_history_of_many_lsgds_leaves_out_what_you_cannot_see(self):
+        self.contact(self.tso)
+        self.contact(self.tso2, lsgd=self.lsgd_tsr, name="Elsewhere", phone="9446011111")
+        ids = [str(self.lsgd), str(self.lsgd_tsr), "junk"]
+        zm = self.zm.rpc("lsgds_history", p_lsgds=ids)
+        self.assertEqual({e["lsgd_id"] for e in zm["entries"]}, {str(self.lsgd)})        # Thrissur is not their district
+        ho = self.ho.rpc("lsgds_history", p_lsgds=ids)
+        self.assertEqual({e["lsgd_id"] for e in ho["entries"]}, {str(self.lsgd), str(self.lsgd_tsr)})
+        self.assertEqual(self.fr.rpc("lsgds_history", p_lsgds=ids)["entries"], [])
+        self.zm.fails("Pick up to", self.zm.rpc, "lsgds_history", p_lsgds="not a list")

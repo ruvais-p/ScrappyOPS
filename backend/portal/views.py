@@ -102,7 +102,8 @@ def logout(request):
 
 def kwd_app(request):
     """The staff app (Scrappy Field). The gate has already checked that this person belongs here."""
-    resp = render(request, "kwd/app.html")
+    from kwd.importmap import importmap_json
+    resp = render(request, "kwd/app.html", {"importmap": importmap_json()})
     resp["Cache-Control"] = "no-cache"
     return resp
 

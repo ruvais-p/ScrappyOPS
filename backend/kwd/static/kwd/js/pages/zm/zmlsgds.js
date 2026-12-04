@@ -2,6 +2,7 @@
 import { html, raw, supabase, errText, toast } from '../../core.js'
 import { Loading, Empty, Icon, PageHead } from '../../ui.js'
 import { LSGD_TYPES, stageLabel, financialYear, fmtDate } from '../../lib.js'
+import { HistoryList, HISTORY_KINDS } from '../lsgdhistory.js'
 import { loadTeam, Sheet, parseLatLng, needsResolving, resolveMapLink, errLine } from '../../kit.js'
 
 const TYPE_WORDS = {
@@ -11,6 +12,35 @@ const TYPE_WORDS = {
   municipality: ['municipality', 'mun'],
   corporation: ['corporation', 'corp'],
 }
+// the "View history" sheet: one LSGD's changes, newest first
+function historySheet(S) {
+  const l = S.hist.l, h = S.hist.data
+  return Sheet({ title: `History · ${l.name}`, close: 'closeHist', body: html`
+    <p class="small muted" style="margin-top:0">Every add, edit and delete on this LSGD, its contacts, deal, follow-ups, status updates and visits, newest first.</p>
+    <div class="chips" style="margin-bottom:10px">${HISTORY_KINDS.map(([k, t]) => html`<button class="chip${S.hist.kind === k ? ' on' : ''}" data-act="histKind" data-k="${k}">${t}</button>`)}</div>
+    ${S.hist.err ? html`<p class="error">${S.hist.err}</p>` : !h ? Loading('Loading history…') : HistoryList(h, S.hist.kind, S.hist.limit)}
+    <button class="btn block" data-act="open" data-id="${l.id}">Open the LSGD page</button>` })
+}
+
+// the "Download report" sheet: which TSO's LSGDs, and how much
+function reportSheet(S, tsos) {
+  const r = S.rep
+  const count = (S.rows || []).filter((l) => !r.tso || (r.tso === 'none' ? !l.assigned_tso : l.assigned_tso === r.tso)).length
+  return Sheet({ title: 'Download LSGD report', close: 'closeRep', body: html`
+    <label>TSO<select data-bind="rep.tso" data-live><option value="">All TSOs</option>
+      ${tsos.map((t) => opt(t.id, r.tso, t.full_name))}<option value="none" ${r.tso === 'none' ? raw('selected') : ''}>Not assigned</option></select></label>
+    <div class="field-label">Report</div>
+    <div class="people">
+      <label class="person${!r.full ? ' on' : ''}"><input type="radio" name="repkind" data-act="repKind" data-k="latest" ${!r.full ? raw('checked') : ''}>
+        <span class="grow"><b>Latest status</b><span class="muted small" style="display:block">Each LSGD's deal stage, last contact, what they said, next step and next follow-up, with contacts and every conversation.</span></span></label>
+      <label class="person${r.full ? ' on' : ''}"><input type="radio" name="repkind" data-act="repKind" data-k="full" ${r.full ? raw('checked') : ''}>
+        <span class="grow"><b>Full history</b><span class="muted small" style="display:block">Everything in Latest status, plus every change ever made: contacts added or edited, deal changes, follow-ups, updates, who did it and when.</span></span></label>
+    </div>
+    ${S.district ? html`<p class="small muted">Only LSGDs in the district picked on the list are included.</p>` : ''}
+    ${errLine(r.err)}
+    <button class="btn primary block" ${r.busy || !count ? raw('disabled') : ''} data-act="downloadRep">${Icon('download', 18)} ${r.busy ? 'Preparing…' : `Download Excel · ${count} LSGDs`}</button>` })
+}
+
 const toType = (t) => {
   const s = (t || '').trim().toLowerCase().replace(/_/g, ' ')
   return Object.keys(TYPE_WORDS).find((k) => k.replace(/_/g, ' ') === s || TYPE_WORDS[k].includes(s))
@@ -83,7 +113,7 @@ function importSheet(S) {
 
 export default {
   state: { team: null, districts: [], rows: null, q: '', district: '', show: 'all', edit: null, importing: false, err: '',
-    f: null, ferr: '', busy: false, gpsNote: '', linkState: null, csvRows: null, csvBad: [], result: '' },
+    f: null, ferr: '', busy: false, gpsNote: '', linkState: null, csvRows: null, csvBad: [], result: '', hist: null, rep: null },
   async init() {
     loadTeam(this.ctx.profile).then((t) => this.set(t))
     await this.actions.reload.call(this)
@@ -92,15 +122,20 @@ export default {
     const isHO = ctx.kind === 'ho'
     const s = S.q.trim().toLowerCase()
     const fy = financialYear()
+    // TSOs to pick in the report: the team, plus anyone assigned to an LSGD here
+    const tsoMap = new Map((S.team || []).map((t) => [t.id, { id: t.id, full_name: t.full_name || t.email }]))
+    ;(S.rows || []).forEach((l) => { if (l.assigned_tso && !tsoMap.has(l.assigned_tso)) tsoMap.set(l.assigned_tso, { id: l.assigned_tso, full_name: (l.tso && l.tso.full_name) || 'TSO' }) })
+    const tsos = [...tsoMap.values()].sort((a, b) => a.full_name.localeCompare(b.full_name))
     const list = (S.rows || [])
       .filter((l) => !S.district || String(l.district_id) === S.district)
       .filter((l) => !s || l.name.toLowerCase().includes(s))
       .filter((l) => S.show === 'all' || (S.show === 'noloc' ? l.office_lat == null : !l.assigned_tso))
-      .map((l) => ({ ...l, opp: l.opportunities.find((o) => o.financial_year === fy), last: l.visits.map((v) => v.check_in_at).sort().at(-1) }))
+      .map((l) => ({ ...l, opp: l.opportunities.find((o) => o.financial_year === fy), last: l.visits.map((v) => v.check_in_at).sort().at(-1),
+        updated: l.lsgd_updates.map((u) => u.happened_on).sort().at(-1) }))
     const noLoc = (S.rows || []).filter((l) => l.office_lat == null).length
     const noTso = (S.rows || []).filter((l) => !l.assigned_tso).length
     return html`${PageHead({ label: isHO ? 'Network records' : 'LSGDs in your districts', title: isHO ? 'Network LSGDs' : 'LSGDs', sub: S.rows ? `${S.rows.length} LSGDs` : null,
-        actions: html`<button class="btn" data-act="openImport">${Icon('upload', 18)} Import CSV</button><button class="btn primary" data-act="add">${Icon('plus', 18)} Add LSGD</button>` })}
+        actions: html`<button class="btn" data-act="openRep">${Icon('download', 18)} Download report</button><button class="btn" data-act="openImport">${Icon('upload', 18)} Import CSV</button><button class="btn primary" data-act="add">${Icon('plus', 18)} Add LSGD</button>` })}
       ${noLoc > 0 || noTso > 0 ? html`<p class="notice warn">${noLoc > 0 ? `${noLoc} without an office location (their visits can't be location-checked). ` : ''}${noTso > 0 ? `${noTso} with no TSO assigned.` : ''}</p>` : ''}
       <div class="toolbar">
         <div class="search">${Icon('search', 18)}<input placeholder="Search name" data-bind="q" data-live value="${S.q}"></div>
@@ -109,25 +144,53 @@ export default {
       </div>
       ${S.err ? html`<p class="error">${S.err}</p>` : ''}
       ${!S.rows ? Loading('Loading LSGDs…') : list.length === 0 ? Empty('No LSGDs match.') : html`<div class="table-wrap"><table>
-        <thead><tr><th>LSGD</th><th>District</th><th>TSO</th><th>Office location</th><th>Deal ${fy}</th><th>Last visit</th></tr></thead>
+        <thead><tr><th>LSGD</th><th>District</th><th>TSO</th><th>Office location</th><th>Deal ${fy}</th><th>Last visit</th><th>Last status update</th></tr></thead>
         <tbody>${list.map((l) => html`<tr data-key="${l.id}">
           <td><button class="link title" data-act="open" data-id="${l.id}">${l.name}</button><div class="muted small">${LSGD_TYPES[l.type]}</div>
-            <div class="row" style="gap:6px;margin-top:6px;flex-wrap:nowrap"><button class="btn sm" data-act="edit" data-id="${l.id}">Edit</button>
+            <div class="row" style="gap:6px;margin-top:6px;flex-wrap:nowrap"><button class="btn sm" data-act="viewHist" data-id="${l.id}">View history</button><button class="btn sm" data-act="edit" data-id="${l.id}">Edit</button>
             ${isHO ? (l.visits.length ? html`<button class="btn sm" disabled title="Visits were logged here, so it can't be deleted">Delete</button>`
               : html`<button class="btn sm danger" data-act="removeLsgd" data-id="${l.id}">Delete</button>`) : ''}</div></td>
           <td>${l.districts.name}</td>
           <td>${(l.tso && l.tso.full_name) || html`<span class="text-warn">Not assigned</span>`}</td>
           <td>${l.office_lat != null ? html`<a href="https://maps.google.com/?q=${l.office_lat},${l.office_lng}" target="_blank" rel="noreferrer">On map</a>` : html`<span class="pill warn">Not set</span>`}</td>
           <td>${l.opp ? html`<span class="pill stage-${l.opp.stage}">${stageLabel(l.opp.stage)}</span>` : html`<span class="muted">—</span>`}</td>
-          <td>${l.last ? fmtDate(l.last) : html`<span class="muted">Never</span>`}</td></tr>`)}</tbody></table></div>`}
-      ${S.importing ? importSheet(S) : ''}${S.edit ? formSheet(S, isHO) : ''}`
+          <td>${l.last ? fmtDate(l.last) : html`<span class="muted">Never</span>`}</td>
+          <td>${l.updated ? fmtDate(l.updated) : html`<span class="muted">None</span>`}</td></tr>`)}</tbody></table></div>`}
+      ${S.importing ? importSheet(S) : ''}${S.edit ? formSheet(S, isHO) : ''}${S.hist ? historySheet(S) : ''}${S.rep ? reportSheet(S, tsos) : ''}`
   },
   actions: {
     show(el) { this.set({ show: el.dataset.k }) },
     open(el) { this.ctx.go('lsgd', { lsgdId: el.dataset.id, back: 'zlsgds' }) },
+    async viewHist(el) {
+      const l = this.S.rows.find((r) => r.id === el.dataset.id)
+      this.set({ hist: { l, data: null, err: '', kind: '', limit: 30 } })
+      const { data, error } = await supabase.rpc('lsgd_history', { p_lsgd: l.id })
+      if (!this.S.hist || this.S.hist.l.id !== l.id) return
+      this.set({ hist: { ...this.S.hist, ...(error ? { err: errText(error) } : { data }) } })
+    },
+    closeHist() { this.set({ hist: null }) },
+    histKind(el) { this.set({ hist: { ...this.S.hist, kind: el.dataset.k, limit: 30 } }) },
+    histMore() { this.set({ hist: { ...this.S.hist, limit: this.S.hist.limit + 50 } }) },
+    openRep() { this.set({ rep: { tso: '', full: false, busy: false, err: '' } }) },
+    closeRep() { this.set({ rep: null }) },
+    repKind(el) { this.set({ rep: { ...this.S.rep, full: el.dataset.k === 'full' } }) },
+    async downloadRep() {
+      const S = this.S, r = S.rep
+      const lsgds = S.rows.filter((l) => (!S.district || String(l.district_id) === S.district)
+        && (!r.tso || (r.tso === 'none' ? !l.assigned_tso : l.assigned_tso === r.tso)))
+      if (!lsgds.length) return this.set({ rep: { ...r, err: 'No LSGDs for this choice.' } })
+      const tsoName = !r.tso ? 'All TSOs' : r.tso === 'none' ? 'Not assigned' : (lsgds[0].tso && lsgds[0].tso.full_name) || 'TSO'
+      this.set({ rep: { ...r, busy: true, err: '' } })
+      try {
+        const { downloadLsgdReport } = await import('./lsgdreport.js')
+        const out = await downloadLsgdReport({ lsgds, tsoName, full: r.full, by: this.ctx.profile.full_name })
+        toast(`Excel downloaded · ${out.lsgds} LSGDs${r.full ? ` · ${out.entries} history entries` : ''}`)
+        this.set({ rep: null })
+      } catch (e) { this.set({ rep: { ...this.S.rep, busy: false, err: errText(e) } }) }
+    },
     async reload() {
       const { data, error } = await supabase.from('lsgds')
-        .select('*, districts(name), tso:profiles!lsgds_assigned_tso_fkey(full_name), opportunities(stage, financial_year), visits(check_in_at)').order('name')
+        .select('*, districts(name), tso:profiles!lsgds_assigned_tso_fkey(full_name), opportunities(stage, financial_year), visits(check_in_at), lsgd_updates(happened_on)').order('name')
       if (error) return this.set({ err: errText(error) })
       this.set({ rows: data })
     },

@@ -4,6 +4,7 @@ import { LSGD_TYPES, STAGES, DESIGNATIONS, INTEREST, UNIT_PRICE, stageLabel, fin
 import { Sheet, errLine, chk, dis } from '../kit.js'
 import { visitWidget, VisitList } from './visits.js'
 import { followupWidget, FollowupList } from './followups.js'
+import { HistoryList, StatusSummary, HISTORY_KINDS } from './lsgdhistory.js'
 
 const WON = ['work_order', 'supplied', 'payment_received']
 const MODES = [['visit', 'Visit'], ['call', 'Call'], ['whatsapp', 'WhatsApp'], ['email', 'Email']]
@@ -161,6 +162,7 @@ export const detail = {
     d: null, err: '', sheet: null, busy: false, sErr: '', c: emptyContact(),
     uOn: '', uMode: 'visit', met: [], newContacts: [], discussion: '', outcome: '', interest: 3,
     stage: 'first_meeting', units: '', prob: 10, closeMonth: '', fuOn: false, fuDate: '', fuMode: 'visit', fuNote: '', fuContact: '',
+    hist: null, histErr: '', histKind: '', histLimit: 25,
   },
   widgets: { followup: followupWidget, visit: visitWidget },
   async init() { await this.actions.reload.call(this) },
@@ -176,8 +178,10 @@ export const detail = {
       <p class="muted">${LSGD_TYPES[d.lsgd.type]} · ${d.lsgd.districts.name}
         ${d.lsgd.office_lat != null ? html` · <a href="https://maps.google.com/?q=${d.lsgd.office_lat},${d.lsgd.office_lng}" target="_blank" rel="noreferrer">Office on map</a>` : ''}
       </p>
-      <button class="btn primary block" data-act="visit">Start visit here</button>
+      ${field ? html`<button class="btn primary block" data-act="visit">Start visit here</button>` : ''}
       ${field ? html`<button class="btn block" data-act="openUpdate">${Icon('message', 18)} Update status · earlier work, call or message</button>` : ''}
+
+      ${StatusSummary(d, opp)}
 
       <section class="card">
         <h2>Deal ${financialYear()}</h2>
@@ -213,6 +217,13 @@ export const detail = {
       <section class="card">
         <h2>Visit history</h2>
         ${d.visits.length === 0 ? html`<p class="muted">Never visited.</p>` : VisitList(this, d.visits)}
+      </section>
+
+      <section class="card">
+        <h2>Change history</h2>
+        <p class="small muted" style="margin-top:0">Every add, edit and delete on this LSGD, its contacts, deal, follow-ups, status updates and visits: who did it and when.</p>
+        <div class="chips" style="margin-bottom:10px">${HISTORY_KINDS.map(([k, l]) => html`<button class="chip${S.histKind === k ? ' on' : ''}" data-act="histKind" data-k="${k}">${l}</button>`)}</div>
+        ${S.histErr ? html`<p class="error">${S.histErr}</p>` : !S.hist ? Loading('Loading history…') : HistoryList(S.hist, S.histKind, S.histLimit)}
       </section>
       ${S.sheet === 'update' ? updateSheet(S, d) : S.sheet === 'contact' ? contactSheet(S) : ''}`
   },
@@ -262,6 +273,8 @@ export const detail = {
       })
     },
     uMode(el) { this.set({ uMode: el.dataset.k }) },
+    histKind(el) { this.set({ histKind: el.dataset.k, histLimit: 25 }) },
+    histMore() { this.set({ histLimit: this.S.histLimit + 50 }) },
     fuMode(el) { this.set({ fuMode: el.dataset.k }) },
     interest(el) { this.set({ interest: Number(el.dataset.n) }) },
     setStage(el) { const s = STAGES.find((x) => x.id === el.value); this.set({ stage: el.value, prob: s ? s.prob : this.S.prob }) },
@@ -313,7 +326,7 @@ export const detail = {
         supabase.from('lsgds').select('*, districts(name)').eq('id', id).single(),
         supabase.from('contacts').select('*').eq('lsgd_id', id).order('created_at'),
         supabase.from('opportunities').select('*').eq('lsgd_id', id).order('financial_year', { ascending: false }),
-        supabase.from('visits').select('*, lsgds(name, districts(name)), visit_contacts(contacts(name, designation))').eq('lsgd_id', id).order('check_in_at', { ascending: false }).limit(20),
+        supabase.from('visits').select('*, lsgds(name, districts(name)), tso:profiles!visits_tso_id_fkey(full_name), visit_contacts(contacts(name, designation))').eq('lsgd_id', id).order('check_in_at', { ascending: false }).limit(20),
         supabase.from('followups').select('*, lsgds(name), contacts(name, designation, phone)').eq('lsgd_id', id).is('done_at', null).order('due_on'),
         supabase.from('lsgd_updates').select('*, person:profiles!lsgd_updates_tso_id_fkey(full_name)').eq('lsgd_id', id)
           .order('happened_on', { ascending: false }).order('created_at', { ascending: false }),
@@ -321,6 +334,7 @@ export const detail = {
       const e = l.error || c.error || o.error || v.error || f.error || u.error
       if (e) return this.set({ err: errText(e) })
       this.set({ d: { lsgd: l.data, contacts: c.data, opps: o.data, visits: v.data, fus: f.data, updates: u.data } })
+      supabase.rpc('lsgd_history', { p_lsgd: id }).then(({ data, error }) => this.set(error ? { histErr: errText(error) } : { hist: data, histErr: '' }))
     },
   },
 }
