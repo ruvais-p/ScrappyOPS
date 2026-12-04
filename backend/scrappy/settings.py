@@ -66,6 +66,16 @@ WHITENOISE_USE_FINDERS = True        # serve the apps' static folders directly; 
 WHITENOISE_AUTOREFRESH = DEBUG
 WHITENOISE_MAX_AGE = 0 if DEBUG else 60 * 60 * 24  # don't keep stale JS while developing
 
+
+def _static_headers(headers, path, url):
+    # Scripts and styles import each other by unversioned names, so a browser holding yesterday's copy of one module
+    # breaks a page that needs today's export from it. Make the browser check each time; an unchanged file is a cheap 304.
+    if path.endswith((".js", ".css")):
+        headers["Cache-Control"] = "no-cache"
+
+
+WHITENOISE_ADD_HEADERS_FUNCTION = _static_headers
+
 ROOT_URLCONF = "scrappy.urls"
 WSGI_APPLICATION = "scrappy.wsgi.application"
 AUTH_USER_MODEL = "core.User"

@@ -118,7 +118,13 @@ function startShell(root, { profile, kind, onSwitch }) {
     let load = pages[page]
     if (mgr && (page === 'overview' || !load)) load = ho ? def('./pages/ho/hooverview.js') : def('./pages/zm/overview.js')
     if (!load) load = pages.home
-    const d = await load()
+    let d
+    try { d = await load() } catch (e) {
+      // usually a stale cached script after an update: say so instead of leaving the page blank
+      console.error(e)
+      if (mine === state.token) pageEl.innerHTML = '<div class="card" style="margin:24px"><p><b>This page could not load.</b></p><p class="muted">The app was updated and your browser kept an old copy of part of it. On a computer press <b>Ctrl+Shift+R</b>. On a phone, close the browser tab and open the app again.</p><button class="btn primary" onclick="location.reload()">Reload</button></div>'
+      return
+    }
     if (mine !== state.token) return
     const needsHo = ['signoff', 'fraud', 'staff', 'telecalling'].includes(page) && !ho
     if (needsHo) { pageEl.innerHTML = ''; return }
