@@ -2,6 +2,7 @@
 import { supabase, session, Screen, patch, errText, watchSession, endSession, html, raw, when } from './core.js'
 import { Loading, Icon } from './ui.js'
 import { TopBar, TabBar, SideNav, Blocked } from './shell.js?v=20261031-2'
+import { barTabs, MoreMenu, moreClick } from './more.js'
 
 const TSO_TABS = [
   { id: 'home', label: 'Today', icon: 'home' },
@@ -72,23 +73,27 @@ function startShell(root, { profile, kind, onSwitch }) {
   const state = { route: { page: home }, counts: {}, screen: null, token: 0 }
 
   root.innerHTML = mgr
-    ? `<div class="shell mgr"><div class="dc" data-r="top"></div><div class="desk"><div class="dc" data-r="side"></div><main class="content" data-r="page"></main></div><div class="dc" data-r="tabs"></div></div>`
+    ? `<div class="shell mgr"><div class="dc" data-r="top"></div><div class="desk"><div class="dc" data-r="side"></div><main class="content" data-r="page"></main></div><div class="dc" data-r="tabs"></div><div class="dc" data-r="more"></div></div>`
     : `<div class="shell"><div class="dc" data-r="top"></div><main class="content" data-r="page"></main><div class="dc" data-r="tabs"></div></div>`
   const el = (n) => root.querySelector(`[data-r="${n}"]`)
 
   const activeTab = () => (state.route.page === 'lsgd' ? (mgr ? 'zlsgds' : 'lsgds') : state.route.page)
 
+  const groups = ho
+    ? [{ label: 'Head Office', items: HO_TABS.slice(0, 8) }, { label: 'Zone tools', items: HO_TABS.slice(8) }]
+    : [{ label: 'My zone', items: [...ZM_TABS, { id: 'visit', label: 'Log my visit', icon: 'camera' }, { id: 'work', label: 'My day & requests', icon: 'clock' }] }]
   function chrome() {
     const label = ho ? 'Staff monitoring|Head Office' : mgr ? 'Field|Zonal Manager' : 'Field|Territory Sales Officer'
     patch(el('top'), TopBar({ profile, label, onSwitch }))
     const active = activeTab()
     if (mgr) {
-      const groups = ho
-        ? [{ label: 'Head Office', items: HO_TABS.slice(0, 8) }, { label: 'Zone tools', items: HO_TABS.slice(8) }]
-        : [{ label: 'My zone', items: [...ZM_TABS, { id: 'visit', label: 'Log my visit', icon: 'camera' }, { id: 'work', label: 'My day & requests', icon: 'clock' }] }]
       patch(el('side'), SideNav({ brand: `Field · ${roleLabel}`, groups, active, counts: state.counts, profile, roleLabel, onSwitch }))
+      // phones and tablets have no sidebar: four tabs and a "More" menu with every page
+      patch(el('tabs'), TabBar(barTabs(tabs, active, state.counts, { open: state.more })))
+      patch(el('more'), MoreMenu({ open: state.more, groups, active, counts: state.counts, onSwitch }))
+    } else {
+      patch(el('tabs'), TabBar({ tabs: tabs.slice(0, 5), active, counts: state.counts }))
     }
-    patch(el('tabs'), TabBar({ tabs: tabs.slice(0, 5), active, counts: state.counts }))
   }
 
   async function refreshCounts() {
@@ -134,7 +139,9 @@ function startShell(root, { profile, kind, onSwitch }) {
 
   const onClick = (e) => {
     const g = e.target.closest('[data-go]')
-    if (g && root.contains(g) && !g.closest('[data-r="page"]')) { go(g.dataset.go); return }
+    const m = moreClick(e, state.more)
+    if (m !== null) { state.more = m; chrome(); return }
+    if (g && root.contains(g) && !g.closest('[data-r="page"]')) { state.more = false; go(g.dataset.go); return }
     const n = e.target.closest('[data-nav]')
     if (n && root.contains(n)) {
       if (n.dataset.nav === 'signout') endSession()
@@ -161,7 +168,7 @@ async function startHo(root, profile) {
       if (m === 'staff') startShell(root, { profile, kind: 'ho', onSwitch: back })
       else {
         patch(root, `<div class="center">${Loading('Loading franchise module…')}</div>`)
-        const mod = await import('./pages/ho/fr/app.js?v=20261118-1')
+        const mod = await import('./pages/ho/fr/app.js?v=20261205-1')
         mod.start(root, { profile, onSwitch: back })
       }
     },
