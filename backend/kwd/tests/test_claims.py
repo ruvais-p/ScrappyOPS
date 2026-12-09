@@ -251,7 +251,7 @@ class ClaimTests(KwdCase):
     def test_a_reviewer_corrects_the_km(self):
         d = self.ready_request(odo_end=1140)                                                            # 140 km typed; should have been 40
         self.assertEqual(d["ta_amount"], 140 * 3.5)
-        self.tso.fails("Only a Zonal Manager or Head Office", self.tso.rpc, "correct_km", p_day=d["id"], p_km=40, p_reason="mine")
+        self.tso.fails("ask your manager to send it back", self.tso.rpc, "correct_km", p_day=d["id"], p_km=40, p_reason="mine")   # submitted: locked for them
         self.zm.fails("Write why", self.zm.rpc, "correct_km", p_day=d["id"], p_km=40, p_reason=" ")
         self.zm2.fails("Not your team", self.zm2.rpc, "correct_km", p_day=d["id"], p_km=40, p_reason="typo")
         self.zm.fails("between 0 and 2000", self.zm.rpc, "correct_km", p_day=d["id"], p_km=5000, p_reason="typo")
@@ -270,12 +270,26 @@ class ClaimTests(KwdCase):
         self.assertEqual((out["km_corrected"], out["ta_km"]), (None, 140))
         self.assertNotIn("km_corrected", out["flags"])
 
-    def test_km_cannot_be_corrected_on_your_own_request_or_without_a_vehicle(self):
+    def test_km_cannot_be_corrected_on_your_own_submitted_request_or_without_a_vehicle(self):
         own = self.ready_request(self.zm)
-        self.zm.fails("your own request", self.zm.rpc, "correct_km", p_day=own["id"], p_km=10, p_reason="x")
+        self.zm.fails("ask your manager to send it back", self.zm.rpc, "correct_km", p_day=own["id"], p_km=10, p_reason="x")
         bus = self.start_day(self.tso, mode="public_transport")
         self.end_day(self.tso, bus, odo=None, photo=False)
         self.ho.fails("no km to correct", self.ho.rpc, "correct_km", p_day=bus["id"], p_km=10, p_reason="x")
+
+    def test_a_tso_corrects_their_km_after_it_is_sent_back(self):
+        d = self.ready_request(odo_end=1140)                                                            # 140 km typed; should have been 40
+        self.zm.update("field_days", {"status": "open", "zm_remark": "End reading looks wrong, check the photo"}, [["eq", "id", d["id"]]])
+        self.tso.fails("Write why", self.tso.rpc, "correct_km", p_day=d["id"], p_km=40, p_reason="")
+        self.tso2.fails("Only your own request", self.tso2.rpc, "correct_km", p_day=d["id"], p_km=40, p_reason="not mine")
+        out = self.tso.rpc("correct_km", p_day=d["id"], p_km=40, p_reason="Typed 1140, the photo shows 1040")
+        self.assertEqual((out["km_corrected"], out["km_corrected_by"], out["ta_km"], out["ta_amount"], out["end_odo"]), (40, str(self.tso_id), 40, 140, 1140))
+        self.assertIn("km_corrected", out["flags"])                                                     # the reviewer sees it was corrected
+        ev = self.tso.select("claim_events", "event, actor, meta", [["eq", "day_id", d["id"]]], order=[["id", True]])[-1]
+        self.assertEqual((ev["event"], ev["actor"], ev["meta"]["from"], ev["meta"]["to"]), ("km_corrected", str(self.tso_id), 140, 40))
+        sub = self.tso.update("field_days", {"status": "submitted"}, [["eq", "id", d["id"]]], select="status, total_claimed")[0]
+        self.assertEqual(sub["status"], "submitted")
+        self.tso.fails("ask your manager", self.tso.rpc, "correct_km", p_day=d["id"], p_km=400, p_reason="more")   # locked again once submitted
 
     def test_a_managers_own_request_goes_to_head_office(self):
         d = self.ready_request(self.zm)

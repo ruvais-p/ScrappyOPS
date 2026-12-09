@@ -463,21 +463,27 @@ def flag_day(ctx, p_day, p_flag, p_reason):
 
 
 def correct_km(ctx, p_day, p_km, p_reason):
-    """A reviewer fixes the km TA is paid on when the readings were entered wrong. `p_km` = None puts it back to the
-    odometer km. The readings and photos are never changed: they stay as the evidence, and the correction is in the history."""
-    if ctx.role not in (ZM, HO):
-        raise ApiError("Only a Zonal Manager or Head Office can correct km.")
+    """Fix the km TA is paid on when a reading was entered wrong. `p_km` = None puts it back to the odometer km.
+    The TSO can do it on their own request while it is open (before submitting, or after it was sent back); a ZM (their
+    team) or Head Office can do it while reviewing. The readings and photos are never changed: they stay as the
+    evidence, and the correction is in the history and flagged for the reviewer."""
     if not trim(p_reason):
         raise ApiError("Write why the km is corrected.")
     d = fetch_one("select * from kwd_field_days where id = %(i)s for update", {"i": p_day})
     if not d:
         raise ApiError("Request not found.")
-    if d["tso_id"] == ctx.uid:
-        raise ApiError("You cannot correct your own request.")
-    if ctx.role == ZM and not fetch_one("select exists (select 1 from kwd_profiles where id = %(u)s and manager_id = %(m)s) as x",
+    own = d["tso_id"] == ctx.uid
+    if own:
+        if ctx.role not in (TSO, ZM):
+            raise ApiError("Not allowed.")
+        if d["status"] != "open":
+            raise ApiError("This request is submitted. If the km is wrong, ask your manager to send it back.")
+    elif ctx.role not in (ZM, HO):
+        raise ApiError("Only your own request, or as a Zonal Manager or Head Office.")
+    if not own and ctx.role == ZM and not fetch_one("select exists (select 1 from kwd_profiles where id = %(u)s and manager_id = %(m)s) as x",
                                         {"u": d["tso_id"], "m": ctx.uid})["x"]:
         raise ApiError("Not your team.")
-    allowed = ("open", "submitted", "zm_approved") if ctx.role == HO else ("open", "submitted")
+    allowed = ("open",) if own else ("open", "submitted", "zm_approved") if ctx.role == HO else ("open", "submitted")
     if d["status"] not in allowed:
         raise ApiError("This request can no longer be corrected." if ctx.role == HO else "Only Head Office can correct a request you have verified.")
     if d["end_at"] is None:
