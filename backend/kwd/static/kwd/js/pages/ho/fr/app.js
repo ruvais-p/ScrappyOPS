@@ -2,6 +2,7 @@
 import { supabase, Screen, patch, errText, endSession } from '../../../core.js'
 import { Loading } from '../../../ui.js'
 import { TopBar, TabBar, SideNav, Blocked } from '../../../shell.js?v=20261031-2'
+import { barTabs, MoreMenu, moreClick } from '../../../more.js'
 import { loadProducts, loadDistricts } from '../../../fr.js'
 
 const TABS = [
@@ -28,17 +29,18 @@ export async function start(root, { profile, onSwitch }) {
   ])
   if (fr.error) return patch(root, Blocked(errText(fr.error)))
 
-  const state = { route: { page: 'overview' }, screen: null, token: 0 }
+  const state = { route: { page: 'overview' }, screen: null, token: 0, more: false }
   const data = { frs: fr.data, products, byId, districts, company: company.data, reload }
   async function reload() { const r = await reloadFranchises(); if (!r.error) data.frs = r.data; if (state.screen) state.screen.render() }
 
-  root.innerHTML = `<div class="shell mgr"><div class="dc" data-r="top"></div><div class="desk"><div class="dc" data-r="side"></div><main class="content" data-r="page"></main></div><div class="dc" data-r="tabs"></div></div>`
+  root.innerHTML = `<div class="shell mgr"><div class="dc" data-r="top"></div><div class="desk"><div class="dc" data-r="side"></div><main class="content" data-r="page"></main></div><div class="dc" data-r="tabs"></div><div class="dc" data-r="more"></div></div>`
   const el = (n) => root.querySelector(`[data-r="${n}"]`)
   const chrome = () => {
     const active = state.route.page
     patch(el('top'), TopBar({ profile, label: 'Franchise|Head Office', onSwitch }))
     patch(el('side'), SideNav({ brand: 'Franchise · Head Office', groups: SIDE, active, profile, roleLabel: 'Head Office', onSwitch }))
-    patch(el('tabs'), TabBar({ tabs: TABS.slice(0, 5), active }))
+    patch(el('tabs'), TabBar(barTabs(TABS, active, {}, { open: state.more })))
+    patch(el('more'), MoreMenu({ open: state.more, groups: SIDE, active, onSwitch }))
   }
   async function go(page, params = {}) {
     state.route = { page: PAGES[page] ? page : 'overview', ...params }
@@ -51,8 +53,10 @@ export async function start(root, { profile, onSwitch }) {
     state.screen = new Screen(el('page'), def, { profile, go, route: state.route, data })
   }
   const onClick = (e) => {
+    const m = moreClick(e, state.more)
+    if (m !== null) { state.more = m; chrome(); return }
     const g = e.target.closest('[data-go]')
-    if (g && root.contains(g) && !g.closest('[data-r="page"]')) { go(g.dataset.go); return }
+    if (g && root.contains(g) && !g.closest('[data-r="page"]')) { state.more = false; go(g.dataset.go); return }
     const n = e.target.closest('[data-nav]')
     if (!n) return
     if (n.dataset.nav === 'signout') endSession()

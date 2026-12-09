@@ -87,11 +87,14 @@ function ownActions(S, d, policy) {
   </section>`
 }
 
-// a reviewer fixes the km TA is paid on; the readings and photos stay as they are
-function kmCorrectBox(S, d) {
-  if (!S.kmOpen) return html`<button class="btn sm" data-act="kmOpen">${Icon('sliders', 16)} ${d.km_corrected != null ? 'Change the corrected km' : 'Correct km'}</button>`
+// the km TA is paid on, fixed by the TSO (own open request) or a reviewer; the readings and photos stay as they are
+function kmCorrectBox(S, d, own) {
+  if (!S.kmOpen) return html`${own ? html`<p class="small muted" style="margin:4px 0 6px">Odometer reading entered wrong? Correct the km here before you submit.</p>` : ''}
+    <button class="btn sm" data-act="kmOpen">${Icon('sliders', 16)} ${d.km_corrected != null ? 'Change the corrected km' : own ? 'Correct my km' : 'Correct km'}</button>`
   return html`<div class="subcard" style="margin-top:8px">
-    <p class="small muted" style="margin-top:0">Enter the km TA should be paid on. The odometer readings and photos are kept as they are, and the correction is recorded in the history.</p>
+    <p class="small muted" style="margin-top:0">${own
+      ? 'Enter the km you actually travelled. Your odometer readings and photos stay as they are, and your manager sees the correction and your reason.'
+      : 'Enter the km TA should be paid on. The odometer readings and photos are kept as they are, and the correction is recorded in the history.'}</p>
     <div class="grid2">
       <label>KM to pay<input inputmode="numeric" data-bind="kmVal" data-live value="${S.kmVal}" placeholder="${d.odo_km ?? ''}"></label>
       <label>Why<input data-bind="kmReason" value="${S.kmReason}" placeholder="e.g. End reading typed as 24150, photo shows 24105"></label>
@@ -287,7 +290,7 @@ export default {
           <div class="sum-row"><span>GPS route<small>${d.route_at ? 'left for route' : 'start'} → ${S.visits.length} visit${S.visits.length === 1 ? '' : 's'} → end, by road (est.)</small></span><b>${kmText(d.gps_km)}</b></div>
           ${gpsLimit != null && d.odo_km != null ? html`<p class="small ${d.odo_km > gpsLimit ? 'text-bad' : 'muted'}" style="margin:0">${d.odo_km > gpsLimit ? `Odometer is ${Math.round(d.odo_km - d.gps_km)} km more than the route. Ask about the extra travel.` : 'Odometer km matches the route.'}</p>` : ''}
           ${d.km_corrected != null ? html`<div class="sum-row total"><span>KM paid (corrected)<small>${d.km_correction_note || ''}</small></span><b>${kmText(d.km_corrected)}</b></div>` : ''}
-          ${!own && d.end_at && (ho ? ['open', 'submitted', 'zm_approved'] : ['open', 'submitted']).includes(d.status) ? kmCorrectBox(S, d) : ''}
+          ${d.end_at && (own ? d.status === 'open' : (ho ? ['open', 'submitted', 'zm_approved'] : ['open', 'submitted']).includes(d.status)) ? kmCorrectBox(S, d, own) : ''}
         </div>` : ''}
       </section>
 

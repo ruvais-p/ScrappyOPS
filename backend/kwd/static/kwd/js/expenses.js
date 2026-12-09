@@ -59,7 +59,7 @@ export const EXP_FLAGS = {
   day_not_ended: ['Day was never ended', 'warn'],
   late_claim: ['Submitted late', 'info'],
   work_from_home: ['Worked from home', 'info'],
-  km_corrected: ['KM corrected by a reviewer', 'info'],
+  km_corrected: ['KM corrected (see the reason and history)', 'info'],
   sunday: ['Sunday', 'info'],
 }
 // history log (claim_events)
