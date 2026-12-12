@@ -16,6 +16,7 @@ const ZM_TABS = [
   { id: 'activity', label: 'Team activity', icon: 'clock' },
   { id: 'review', label: 'Review', icon: 'review', countKey: 'review' },
   { id: 'claims', label: 'TA / DA', icon: 'rupee', countKey: 'claims' },
+  { id: 'reports', label: 'Reports', icon: 'download' },
   { id: 'plan', label: 'Plan', icon: 'calendar' },
   { id: 'zlsgds', label: 'LSGDs', icon: 'building' },
   { id: 'calls', label: 'Call-backs', icon: 'phone', countKey: 'calls' },
@@ -26,6 +27,7 @@ const HO_TABS = [
   { id: 'activity', label: 'Staff activity', icon: 'clock' },
   { id: 'signoff', label: 'Sign-off', icon: 'check', countKey: 'signoff' },
   { id: 'claims', label: 'TA / DA', icon: 'rupee', countKey: 'claims' },
+  { id: 'reports', label: 'Reports', icon: 'download' },
   { id: 'fraud', label: 'Fraud check', icon: 'alert' },
   { id: 'staff', label: 'Staff', icon: 'users' },
   { id: 'telecalling', label: 'Telecalling', icon: 'followup' },
@@ -53,6 +55,7 @@ const MANAGER = {
   zlsgds: def('./pages/zm/zmlsgds.js'),
   calls: def('./pages/zm/callbacks.js'),
   claims: def('./pages/zm/claims.js'),
+  reports: def('./pages/reports.js'),
   work: def('./pages/work.js'),
   visit: def('./pages/newvisit.js'),
   lsgd: def('./pages/lsgds.js', 'detail'),
@@ -80,7 +83,7 @@ function startShell(root, { profile, kind, onSwitch }) {
   const activeTab = () => (state.route.page === 'lsgd' ? (mgr ? 'zlsgds' : 'lsgds') : state.route.page)
 
   const groups = ho
-    ? [{ label: 'Head Office', items: HO_TABS.slice(0, 8) }, { label: 'Zone tools', items: HO_TABS.slice(8) }]
+    ? [{ label: 'Head Office', items: HO_TABS.slice(0, 9) }, { label: 'Zone tools', items: HO_TABS.slice(9) }]
     : [{ label: 'My zone', items: [...ZM_TABS, { id: 'visit', label: 'Log my visit', icon: 'camera' }, { id: 'work', label: 'My day & requests', icon: 'clock' }] }]
   function chrome() {
     const label = ho ? 'Staff monitoring|Head Office' : mgr ? 'Field|Zonal Manager' : 'Field|Territory Sales Officer'
@@ -168,7 +171,7 @@ async function startHo(root, profile) {
       if (m === 'staff') startShell(root, { profile, kind: 'ho', onSwitch: back })
       else {
         patch(root, `<div class="center">${Loading('Loading franchise module…')}</div>`)
-        const mod = await import('./pages/ho/fr/app.js?v=20261205-1')
+        const mod = await import('./pages/ho/fr/app.js?v=20261212-1')
         mod.start(root, { profile, onSwitch: back })
       }
     },

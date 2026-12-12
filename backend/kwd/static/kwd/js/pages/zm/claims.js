@@ -5,7 +5,6 @@ import { istDate, addDays, fmtINR, fmtDate } from '../../lib.js'
 import { loadTeam, Sheet, errLine } from '../../kit.js'
 import { loadPolicy, riskFlags } from '../../expenses.js'
 import claimDetail, { ClaimRow } from '../claim.js'
-import { reportWidget, ReportButton } from '../report.js'
 import settlement from '../ho/settlement.js'
 import activityLog from '../ho/activitylog.js'
 
@@ -44,7 +43,7 @@ const POLICY_FIELDS = [
 export default {
   state: (ctx) => ({ team: null, days: null, err: '', q: ctx.route.queue || 'todo', who: 'all', range: 60, riskOnly: false,
     policy: null, policyOpen: false, pf: null, pbusy: false, perr: '' }),
-  widgets: { claim: claimDetail, report: reportWidget, settle: settlement, log: activityLog },
+  widgets: { claim: claimDetail, settle: settlement, log: activityLog },
   async init() {
     loadTeam(this.ctx.profile).then((t) => this.set({ team: t.team }))
     if (!this.ctx.route.dayId) await this.actions.load.call(this)
@@ -89,8 +88,7 @@ export default {
         sub: ho ? 'Final approval and payment. Allowance (DA) is requested with bills. Check the history and flag anything unusual. A Zonal Manager\'s own request comes straight to you.'
           : 'Check each day against the bills, odometer photos, GPS route and visits, then verify, cut, send back or reject. Your own requests are under My own requests and go to Head Office.',
         actions: html`${!ho ? html`<button class="btn" data-act="mine">${Icon('rupee', 18)} My own requests</button>` : ''}
-          ${ho ? html`<button class="btn" data-act="openPolicy">${Icon('sliders', 18)} Rates & limits</button>` : ''}
-          ${S.team ? ReportButton(this, { team: S.team.map((t) => ({ id: t.id, full_name: t.full_name, email: t.email })) }) : ''}` })}
+          ${ho ? html`<button class="btn" data-act="openPolicy">${Icon('sliders', 18)} Rates & limits</button>` : ''}` })}
       ${body}
       ${S.policyOpen ? policySheet(S) : ''}`
   },

@@ -32,7 +32,7 @@ async function byLsgd(ids, make) {
 export async function downloadLsgdReport({ lsgds, tsoName, full, by }) {
   const ids = lsgds.map((l) => l.id)
   const fy = financialYear()
-  const [contacts, opps, visits, updates, fus] = await Promise.all([
+  const [contacts, opps, visits, updates, fus, doneFus] = await Promise.all([
     byLsgd(ids, (x) => supabase.from('contacts').select('id, lsgd_id, name, designation, phone, email, is_decision_maker, verified_at, created_at').in('lsgd_id', x).order('created_at')),
     byLsgd(ids, (x) => supabase.from('opportunities').select('lsgd_id, financial_year, stage, expected_units, expected_value, probability, expected_close, work_order_no').in('lsgd_id', x).eq('financial_year', fy)),
     byLsgd(ids, (x) => supabase.from('visits').select('id, lsgd_id, check_in_at, details_at, discussion, outcome, interest_level, zm_status, tso:profiles!visits_tso_id_fkey(full_name), visit_contacts(contacts(name))')
@@ -40,6 +40,7 @@ export async function downloadLsgdReport({ lsgds, tsoName, full, by }) {
     byLsgd(ids, (x) => supabase.from('lsgd_updates').select('id, lsgd_id, happened_on, created_at, mode, contact_ids, discussion, outcome, interest_level, person:profiles!lsgd_updates_tso_id_fkey(full_name)')
       .in('lsgd_id', x).order('happened_on', { ascending: false })),
     byLsgd(ids, (x) => supabase.from('followups').select('lsgd_id, due_on, mode, notes, contacts(name)').in('lsgd_id', x).is('done_at', null).order('due_on')),
+    byLsgd(ids, (x) => supabase.from('followups').select('id, lsgd_id, mode, done_at, done_note, contacts(name), person:profiles!followups_assigned_to_fkey(full_name)').in('lsgd_id', x).not('done_at', 'is', null).order('done_at')),
   ])
   let hist = null
   if (full) {
@@ -50,14 +51,16 @@ export async function downloadLsgdReport({ lsgds, tsoName, full, by }) {
 
   const cName = Object.fromEntries(contacts.map((c) => [c.id, c.name]))
   const group = (rows) => rows.reduce((m, r) => ((m[r.lsgd_id] ||= []).push(r), m), {})
-  const C = group(contacts), V = group(visits), U = group(updates), F = group(fus)
+  const C = group(contacts), V = group(visits), U = group(updates), F = group(fus), DF = group(doneFus.filter((f) => f.done_note !== 'Visited')) // "Visited" is written by the check-in itself
   const O = Object.fromEntries(opps.map((o) => [o.lsgd_id, o]))
-  // every conversation, newest first: visits with details and status updates
+  // every conversation, newest first: visits with details, status updates and follow-up results
   const talks = (id) => [
-    ...(V[id] || []).filter((v) => v.details_at).map((v) => ({ on: v.check_in_at.slice(0, 10), at: v.check_in_at, how: 'Visit', who: v.tso && v.tso.full_name,
+    ...(V[id] || []).filter((v) => v.details_at).map((v) => ({ on: istDate(new Date(v.check_in_at)), at: v.check_in_at, how: 'Visit', who: v.tso && v.tso.full_name,
       people: (v.visit_contacts || []).map((c) => c.contacts && c.contacts.name).filter(Boolean), said: v.discussion, next: v.outcome, interest: v.interest_level })),
     ...(U[id] || []).map((u) => ({ on: u.happened_on, at: u.created_at, how: `Status update · ${MODE[u.mode] || u.mode}`, who: u.person && u.person.full_name,
       people: (u.contact_ids || []).map((c) => cName[c]).filter(Boolean), said: u.discussion, next: u.outcome, interest: u.interest_level })),
+    ...(DF[id] || []).map((f) => ({ on: istDate(new Date(f.done_at)), at: f.done_at, how: `Follow-up · ${MODE[f.mode] || f.mode}`, who: f.person && f.person.full_name,
+      people: f.contacts ? [f.contacts.name] : [], said: f.done_note, next: '', interest: null })),
   ].sort((a, b) => b.on.localeCompare(a.on) || String(b.at).localeCompare(String(a.at)))
 
   const ExcelJS = await loadExcelJS()
