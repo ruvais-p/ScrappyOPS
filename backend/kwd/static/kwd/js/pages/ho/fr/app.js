@@ -11,15 +11,16 @@ const TABS = [
   { id: 'sales', label: 'Sales', icon: 'rupee' },
   { id: 'invoices', label: 'Billing', icon: 'rupee' },
   { id: 'stock', label: 'Stock', icon: 'box' },
+  { id: 'reports', label: 'Reports', icon: 'download' },
   { id: 'meetings', label: 'Meetings', icon: 'present' },
   { id: 'franchisees', label: 'Franchisees', icon: 'users' },
   { id: 'targets', label: 'Targets & prices', icon: 'target' },
   { id: 'company-settings', label: 'Company settings', icon: 'sliders' },
 ]
-const SIDE = [{ label: 'Franchise', items: TABS.slice(0, 5) }, { label: 'Set up', items: TABS.slice(5) }]
+const SIDE = [{ label: 'Franchise', items: TABS.slice(0, 6) }, { label: 'Set up', items: TABS.slice(6) }]
 const PAGES = {
-  overview: () => import('./overview.js'), leads: () => import('./leads.js?v=20261030-1'), sales: () => import('./sales.js?v=20261029-1'), invoices: () => import('./invoices.js?v=20261029-1'), stock: () => import('./stock.js?v=20261117-1'),
-  meetings: () => import('./meetings.js'), franchisees: () => import('./franchisees.js'), targets: () => import('./targets.js'), 'company-settings': () => import('./company-settings.js'),
+  overview: () => import('./overview.js'), leads: () => import('./leads.js?v=20261030-1'), sales: () => import('./sales.js?v=20261212-1'), invoices: () => import('./invoices.js?v=20261029-1'), stock: () => import('./stock.js?v=20261117-1'),
+  reports: () => import('../../reports.js'), meetings: () => import('./meetings.js'), franchisees: () => import('./franchisees.js'), targets: () => import('./targets.js'), 'company-settings': () => import('./company-settings.js'),
 }
 
 export async function start(root, { profile, onSwitch }) {

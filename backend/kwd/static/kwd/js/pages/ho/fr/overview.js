@@ -1,10 +1,10 @@
-import { html, supabase, errText, toast } from '../../../core.js'
+import { html, supabase, errText } from '../../../core.js'
 import { Loading, Stat, Icon, PageHead, SectionHead } from '../../../ui.js'
 import { fmtINR, istDate } from '../../../lib.js'
 import { achievement, monthStart, monthName, LEAD_STATUS, LEAD_OPEN, daysSince } from '../../../fr.js'
 
 export default {
-  state: { d: null, err: '', busy: false },
+  state: { d: null, err: '' },
   async init() {
     const r = await Promise.all([
       supabase.from('fr_leads').select('id, franchise_id, status, assigned_at, last_update_at, next_followup_on'),
@@ -55,8 +55,7 @@ export default {
       [noStockEntered.length, `franchisee${noStockEntered.length === 1 ? '' : 's'} with no stock entered`, 'stock'],
     ].filter((x) => x[0] > 0)
     return html`${PageHead({ label: 'Head Office · Franchise', title: 'Franchise overview', sub: `${monthName(month)} · all franchisees together`,
-        actions: html`<button class="btn" ${S.busy ? 'disabled' : ''} data-act="download">${Icon('download', 18)} ${S.busy ? 'Preparing…' : 'Excel'}</button>
-          <button class="btn primary" data-act="goto" data-page="leads" data-assign="1">${Icon('plus', 18)} Assign leads</button>` })}
+        actions: html`<button class="btn primary" data-act="goto" data-page="leads" data-assign="1">${Icon('plus', 18)} Assign leads</button>` })}
       <div class="stats">
         ${Stat({ lead: true, label: 'Sold this month', value: fmtINR(all.value), sub: `${all.units} units${all.tValue ? ` · ${all.pctValue}% of ${fmtINR(all.tValue)}` : ''}` })}
         ${Stat({ label: 'Open leads', value: openLeads.length, sub: `${d.leads.length} given in total` })}
@@ -84,10 +83,5 @@ export default {
   },
   actions: {
     goto(el) { this.ctx.go(el.dataset.page, el.dataset.assign ? { assign: true } : {}) },
-    async download() {
-      this.set({ busy: true })
-      try { const { downloadFranchiseReport } = await import('../../../frReport.js'); await downloadFranchiseReport({ title: 'All franchisees' }) }
-      catch (e) { toast(errText(e), 'bad') } finally { this.set({ busy: false }) }
-    },
   },
 }

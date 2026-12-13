@@ -19,7 +19,7 @@ export default {
   view(S, ctx) {
     const { profile, route } = ctx
     if (route.dayId) return widget(this, 'claim', route.dayId, { dayId: route.dayId, mode: 'own' })
-    return html`${PageHead({ label: 'History', title: 'My work', sub: 'Your requests, visits and a downloadable record of everything.', actions: ReportButton(this) })}
+    return html`${PageHead({ label: 'History', title: 'My work', sub: 'Your requests and visits.', actions: profile.role === 'tso' ? ReportButton(this) : '' })}
       <div class="seg" role="tablist">
         <button role="tab" aria-selected="${S.tab === 'claims'}" class="${S.tab === 'claims' ? 'on' : ''}" data-act="tab" data-k="claims">TA / DA requests</button>
         <button role="tab" aria-selected="${S.tab === 'visits'}" class="${S.tab === 'visits' ? 'on' : ''}" data-act="tab" data-k="visits">Visits</button>
@@ -78,5 +78,5 @@ function claims(sc, S) {
     ${SectionHead({ title: 'Daily requests' })}
     ${open.length > 0 ? html`<p class="notice warn small">${open.length} ended day${open.length > 1 ? 's are' : ' is'} not submitted yet. Submit within ${(policy && policy.claim_window_days) ?? 7} days of the date.</p>` : ''}
     ${days.length === 0 ? Empty('No requests yet. Start your day on the Today screen; your request builds up from there.') : html`<ul class="list">${days.map((d) => ClaimRow(d))}</ul>`}
-    <p class="small muted">TA/DA is paid monthly, after the month ends. Showing the last 5 months; use Download Excel for older history.</p>`
+    <p class="small muted">TA/DA is paid monthly, after the month ends. Showing the last 5 months; older history is in the Excel report.</p>`
 }

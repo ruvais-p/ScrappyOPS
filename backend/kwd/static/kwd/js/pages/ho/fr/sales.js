@@ -1,5 +1,5 @@
 /* Head Office: every franchise sale; open one to flag or cancel it. */
-import { html, raw, supabase, errText, toast, widget } from '../../../core.js'
+import { html, raw, supabase, errText, widget } from '../../../core.js'
 import { Loading, Empty, Icon, PageHead, Stat } from '../../../ui.js'
 import { fmtINR, fmtDate } from '../../../lib.js'
 import { monthStart, monthName, itemsText } from '../../../fr.js'
@@ -16,7 +16,7 @@ const test = {
 }
 
 export default {
-  state: (ctx) => ({ rows: null, items: [], err: '', fid: ctx.route.franchiseId || '', f: 'all', q: '', open: null, busy: false }),
+  state: (ctx) => ({ rows: null, items: [], err: '', fid: ctx.route.franchiseId || '', f: 'all', q: '', open: null }),
   widgets: { sale: saleSheet },
   async init() { await this.actions.load.call(this) },
   view(S, ctx) {
@@ -31,8 +31,7 @@ export default {
     const list = scoped.filter((s) => test[S.f](s) && (!q || `${s.customer_name} ${s.place} ${s.invoice_no} ${fname(s.franchise_id)}`.toLowerCase().includes(q)))
     const live = scoped.filter(test.all), month = monthStart(), mo = live.filter((s) => s.sale_date >= month)
     const nDel = scoped.filter(test.deliver).length, nFlag = scoped.filter(test.flagged).length
-    return html`${PageHead({ label: 'Franchise', title: 'Sales', sub: 'Every franchise sale with its delivery, installation and payment. Open one to flag it or cancel it.',
-        actions: html`<button class="btn" ${S.busy ? raw('disabled') : ''} data-act="download">${Icon('download', 18)} ${S.busy ? 'Preparing…' : 'Excel'}</button>` })}
+    return html`${PageHead({ label: 'Franchise', title: 'Sales', sub: 'Every franchise sale with its delivery, installation and payment. Open one to flag it or cancel it.' })}
       <div class="stats">
         ${Stat({ lead: true, label: monthName(month), value: fmtINR(mo.reduce((a, s) => a + Number(s.total), 0)), sub: `${mo.length} sales` })}
         ${Stat({ label: 'All time', value: fmtINR(live.reduce((a, s) => a + Number(s.total), 0)), sub: `${live.length} sales` })}
@@ -66,15 +65,6 @@ export default {
       ])
       if (s.error || i.error) return this.set({ err: errText(s.error || i.error) })
       this.set({ rows: s.data, items: i.data })
-    },
-    async download() {
-      const S = this.S, { frs } = this.ctx.data
-      this.set({ busy: true })
-      try {
-        const { downloadFranchiseReport } = await import('../../../frReport.js')
-        const f = frs.find((x) => x.id === S.fid)
-        await downloadFranchiseReport({ franchiseIds: S.fid ? [S.fid] : null, title: f ? f.business_name : 'All franchisees' })
-      } catch (e) { toast(errText(e), 'bad') } finally { this.set({ busy: false }) }
     },
   },
 }

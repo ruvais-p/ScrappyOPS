@@ -1,11 +1,10 @@
 /* Staff activity: what each person did on a day, including work at home (status updates, follow-ups, contacts) that is not
-   a visit, and their Excel work reports. A ZM sees their TSOs; Head Office sees every TSO and ZM. */
-import { html, raw, supabase, errText, toast } from '../../core.js'
-import { Loading, Empty, Icon, PageHead, SectionHead, Avatar, Stat } from '../../ui.js'
+   a visit. A ZM sees their TSOs; Head Office sees every TSO and ZM. */
+import { html, raw, supabase, errText } from '../../core.js'
+import { Loading, Empty, Icon, PageHead, Avatar, Stat } from '../../ui.js'
 import { istDate, addDays, fmtDate, fmtTime, FLAG_TEXT } from '../../lib.js'
-import { loadTeam, istStartISO, errLine } from '../../kit.js'
+import { loadTeam, istStartISO } from '../../kit.js'
 import { TRAVEL_MODES } from '../../expenses.js'
-import { presets } from '../report.js'
 
 const ROLE = { tso: 'TSO', zonal_manager: 'ZM' }
 const MODE = { visit: 'Visit', call: 'Call', whatsapp: 'WhatsApp', email: 'Email' }
@@ -46,32 +45,10 @@ function timeline(p, a) {
   </section>`
 }
 
-function reportsSection(S, people) {
-  const today = istDate()
-  return html`<section>
-    ${SectionHead({ title: 'Work reports (Excel)' })}
-    <p class="small muted" style="margin-top:0">One file per person: summary, daily activity, TA / DA register, visits, status updates, follow-ups and pipeline.</p>
-    <div class="chips">${presets(today).map(([l, f, t]) => html`<button class="chip${S.rFrom === f && S.rTo === t ? ' on' : ''}" data-act="rPreset" data-f="${f}" data-t="${t}">${l}</button>`)}</div>
-    <div class="grid2">
-      <label>From<input type="date" data-bind="rFrom" data-live value="${S.rFrom}" max="${S.rTo}"></label>
-      <label>To<input type="date" data-bind="rTo" data-live value="${S.rTo}" max="${today}"></label>
-    </div>
-    ${errLine(S.rErr)}
-    <div class="table-wrap"><table>
-      <thead><tr><th>Employee</th><th>Role</th><th></th></tr></thead>
-      <tbody>
-        <tr><td><b>Everyone</b> <span class="muted small">(${people.length})</span></td><td>—</td>
-          <td class="num"><button class="btn sm" ${S.rBusy ? raw('disabled') : ''} data-act="report" data-id="">${Icon('download', 16)} ${S.rBusy === 'all' ? 'Preparing…' : 'Download'}</button></td></tr>
-        ${people.map((p) => html`<tr><td><div class="who-cell">${Avatar(p.full_name, 28)}<b>${p.full_name}</b></div></td><td>${ROLE[p.role] || ''}</td>
-          <td class="num"><button class="btn sm" ${S.rBusy ? raw('disabled') : ''} data-act="report" data-id="${p.id}">${Icon('download', 16)} ${S.rBusy === p.id ? 'Preparing…' : 'Download'}</button></td></tr>`)}
-      </tbody></table></div>
-  </section>`
-}
-
 export default {
   state: () => {
-    const today = istDate(), p = presets(today)[0]
-    return { people: null, date: today, data: null, sel: '', role: '', q: '', err: '', rFrom: p[1], rTo: p[2], rBusy: '', rErr: '' }
+    const today = istDate()
+    return { people: null, date: today, data: null, sel: '', role: '', q: '', err: '' }
   },
   async init() {
     const { profile } = this.ctx
@@ -131,7 +108,7 @@ export default {
             <td class="num">${a.contacts.length || html`<span class="muted">0</span>`}</td>
             <td class="num"><span class="link small">Timeline</span></td></tr>`)}</tbody></table></div>`}
         <p class="muted small">"At home" days record only the start and end time and location. "Home, then route" means they went out later and recorded their odometer then. Click a row for the timeline.</p>`}
-      ${reportsSection(S, people)}`
+`
   },
   actions: {
     async load() {
@@ -169,21 +146,5 @@ export default {
     pick(el) { this.set({ sel: el.dataset.id === this.S.sel ? '' : el.dataset.id }); window.scrollTo(0, 0) },
     lsgd(el) { this.ctx.go('lsgd', { lsgdId: el.dataset.id, back: 'activity' }) },
     claim(el) { this.ctx.go('claims', { dayId: el.dataset.id }) },
-    rPreset(el) { this.set({ rFrom: el.dataset.f, rTo: el.dataset.t }) },
-    async report(el) {
-      const S = this.S, { profile } = this.ctx, id = el.dataset.id
-      if (!S.rFrom || !S.rTo || S.rFrom > S.rTo) return this.set({ rErr: 'Pick a valid date range.' })
-      const person = id && S.people.find((p) => p.id === id)
-      this.set({ rBusy: id || 'all', rErr: '' })
-      try {
-        const { downloadReport } = await import('../../report.js')
-        const r = await downloadReport({
-          from: S.rFrom, to: S.rTo, staffIds: person ? [person.id] : S.people.map((p) => p.id), by: profile.full_name,
-          title: `Scrappy Innovations · Work report${person ? ` · ${person.full_name}` : ''}`,
-          fileLabel: person ? person.full_name : profile.role === 'head_office' ? 'staff-report' : 'team-report',
-        })
-        toast(`Excel downloaded · ${r.visits} visits, ${r.days} days`)
-      } catch (e) { this.set({ rErr: errText(e) }) } finally { this.set({ rBusy: '' }) }
-    },
   },
 }
