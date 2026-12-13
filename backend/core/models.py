@@ -55,6 +55,9 @@ class AuthSession(models.Model):
 
     class Meta:
         db_table = "auth_sessions"
+        indexes = [
+            GinIndex(fields=["recent"], opclasses=["jsonb_path_ops"], name="auth_session_recent_gin"),
+        ]
 
 
 # ----------------------------------------------------------------------------------------------

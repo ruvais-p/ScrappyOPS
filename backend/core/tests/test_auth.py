@@ -1,6 +1,7 @@
 import json
 import time
 from datetime import timedelta
+from unittest.mock import patch
 
 import jwt
 
@@ -8,11 +9,16 @@ from django.test import override_settings
 from django.conf import settings
 from django.utils import timezone
 
+from core import auth
 from core.models import AuthSession, User
 from core.tests.base import Api, PW, ScrappyTestCase
 
 
 class AuthTests(ScrappyTestCase):
+    def refresh(self, token, address="198.51.100.1"):
+        return self.client.post("/auth/v1/token?grant_type=refresh_token", data=json.dumps({"refresh_token": token}),
+                                content_type="application/json", REMOTE_ADDR=address)
+
     def test_disabled_user_existing_session_is_rejected(self):
         self.make_team()
         person = Api(self.client, "drv@t.test")
@@ -47,6 +53,18 @@ class AuthTests(ScrappyTestCase):
                              content_type="application/json")
         self.assertEqual(r.status_code, 400)
         self.assertEqual(r.json()["error_description"], "Invalid login credentials")
+
+    def test_failed_logins_verify_once_without_generating_a_password_hash(self):
+        User.objects.create_user("active@t.test", PW)
+        disabled = User.objects.create_user("disabled@t.test", PW)
+        User.objects.filter(pk=disabled.pk).update(is_active=False)
+        for email in ("active@t.test", "disabled@t.test", "missing@t.test"):
+            with self.subTest(email=email), patch.object(auth, "make_password") as make_hash, \
+                    patch.object(auth, "check_password", wraps=auth.check_password) as verify:
+                with self.assertRaises(auth.AuthError):
+                    auth.login(email, "wrong")
+                make_hash.assert_not_called()
+                verify.assert_called_once()
 
     def test_account_limit_cannot_be_evaded_by_changing_ip(self):
         self.make_team()
@@ -99,19 +117,47 @@ class AuthTests(ScrappyTestCase):
         a, b = Api(self.client, "drv@t.test"), Api(self.client, "drv@t.test")
         self.assertTrue(a.ok("session_valid") and b.ok("session_valid"))
 
+    def test_malformed_refresh_tokens_are_rejected_before_session_lookup(self):
+        for value in (None, False, 42, [], ["token"], {"token": "x"}, "", "x" * 4096, "\ud800" * 43):
+            with self.subTest(value=type(value)), self.assertNumQueries(0):
+                response = self.refresh(value)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()["error"], "invalid_grant")
+
+    @override_settings(REFRESH_MAX_FAILURES=2)
+    def test_failed_refresh_limit_is_per_ip_and_independent_of_login(self):
+        self.make_team()
+        address = "127.0.0.1"
+        self.assertEqual(self.refresh("x" * 43, address).status_code, 400)
+        self.assertEqual(self.refresh(42, address).status_code, 400)
+        with self.assertNumQueries(0):
+            self.assertEqual(self.refresh("y" * 43, address).status_code, 429)
+        person = Api(self.client, "wh@t.test")
+        self.assertEqual(self.refresh(person.tok["refresh_token"]).status_code, 200)
+
+    def test_old_rotation_outside_replay_window_keeps_current_session(self):
+        self.make_team()
+        person = Api(self.client, "wh@t.test")
+        original = person.tok["refresh_token"]
+        replacement = self.refresh(original).json()["refresh_token"]
+        session = AuthSession.objects.get(user_id=person.uid)
+        session.recent[0][1] -= settings.REFRESH_REUSE_SECONDS + 1
+        session.save(update_fields=["recent"])
+        self.assertEqual(self.refresh(original).status_code, 400)
+        self.assertEqual(self.refresh(replacement).status_code, 200)
+
     def test_refresh_token_replay_ends_the_session(self):
         self.make_team()
         a = Api(self.client, "wh@t.test")
-        post = lambda tok: self.client.post("/auth/v1/token?grant_type=refresh_token", data=json.dumps({"refresh_token": tok}), content_type="application/json")
-        r1 = post(a.tok["refresh_token"])
+        other = Api(self.client, "drv@t.test")
+        r1 = self.refresh(a.tok["refresh_token"])
         self.assertEqual(r1.status_code, 200)
-        r2 = post(a.tok["refresh_token"])                # replay of the token that was just rotated
+        r2 = self.refresh(a.tok["refresh_token"])
         self.assertEqual(r2.status_code, 400)
         # Replay is evidence of theft, so even the replacement token is revoked.
-        r3 = post(r1.json()["refresh_token"])
+        r3 = self.refresh(r1.json()["refresh_token"])
         self.assertEqual(r3.status_code, 400)
-        # a token nobody ever had is refused
-        self.assertEqual(post("garbage").status_code, 400)
+        self.assertEqual(self.refresh(other.tok["refresh_token"]).status_code, 200)
 
     def test_logout_ends_only_this_login(self):
         self.make_team()

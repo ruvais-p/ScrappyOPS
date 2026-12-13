@@ -85,7 +85,7 @@ def token(request):
         if grant == "password":
             out = auth.login(data.get("email"), data.get("password"), _client_ip(request))
         elif grant == "refresh_token":
-            out = auth.refresh_login(data.get("refresh_token"))
+            out = auth.refresh_login(data.get("refresh_token"), _client_ip(request))
         else:
             return jr({"error": "unsupported_grant_type", "error_description": "Unsupported grant type", "msg": "Unsupported grant type"}, 400)
         return jr(out)

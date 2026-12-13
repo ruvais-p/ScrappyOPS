@@ -126,6 +126,8 @@ if not DEBUG and len(JWT_SECRET) < 32:
 ACCESS_TOKEN_SECONDS = int(env("ACCESS_TOKEN_SECONDS", "3600"))
 REFRESH_TOKEN_DAYS = int(env("REFRESH_TOKEN_DAYS", "30"))
 REFRESH_REUSE_SECONDS = 60       # remember rotated tokens this long so replay can revoke the affected session
+REFRESH_MAX_FAILURES = int(env("REFRESH_MAX_FAILURES", "30"))
+REFRESH_LOCK_SECONDS = int(env("REFRESH_LOCK_SECONDS", "60"))
 LOGIN_MAX_FAILURES = int(env("LOGIN_MAX_FAILURES", "10"))
 LOGIN_LOCK_SECONDS = int(env("LOGIN_LOCK_SECONDS", "900"))
 SINGLE_SESSION = env_bool("SINGLE_SESSION", True)   # newest login wins, like before
