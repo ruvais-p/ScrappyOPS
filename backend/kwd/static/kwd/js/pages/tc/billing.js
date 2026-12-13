@@ -1,3 +1,4 @@
+import { collectionActions, collectionPanel } from '../../collections.js'
 /* Telecaller: bill a customer directly - same tax invoice as the franchise module, picked from the shared product
    catalogue. This draws down Head Office's own stock; a telecaller can see what's on hand but never add stock or
    products - that stays with Head Office. */
@@ -147,6 +148,7 @@ export default {
           <td class="num"><b>${fmtINR(s.total)}</b></td><td class="num">${s.status === 'active' ? fmtINR(Math.max(0, Number(s.total || 0) - Number(s.amount_received || 0))) : '—'}</td>
           <td>${s.status === 'cancelled' ? 'Cancelled' : PAYMENT[s.payment_status] || '—'}</td></tr>`)}</tbody></table></div>`}
       ${selected ? invoiceDetail(selected, S.items.filter((i) => i.sale_id === selected.id), S, S.receipts.filter((r) => r.sale_id === selected.id), S.dl) : ''}
+      ${selected ? collectionPanel(selected, S) : ''}
       ${S.payment && selected ? Sheet({ title: 'Record payment', close: 'closePayment', body: html`
         <p class="muted">Balance due: <b>${fmtINR(Math.max(0, Number(selected.total || 0) - Number(selected.amount_received || 0)))}</b></p>
         <label>Amount received (₹)<input type="number" min="0.01" step="0.01" max="${Math.max(0, Number(selected.total || 0) - Number(selected.amount_received || 0))}" inputmode="decimal" data-bind="payForm.amount" value="${S.payForm.amount}"></label>
@@ -169,7 +171,7 @@ export default {
       this.set({ rows: s.data, items: i.data, receipts: receipts.data, products: products.products, byId: products.byId, districts,
         stock: Object.fromEntries((stock.data || []).map((r) => [r.product_id, r.on_hand])), err: '' })
     },
-    select(el) { this.set({ selected: el.dataset.id }) },
+    ...collectionActions('tc'),
     openCreate() { this.set({ create: true, cErr: '', f: emptyForm(), items2: [emptyItem()] }) },
     closeCreate() {
       const f = this.S.f
@@ -239,8 +241,8 @@ export default {
       this.set({ payBusy: true, payErr: '' })
       const { error } = await supabase.rpc('tc_receive_payment', { p_sale: sale.id, p_amount: amount, p_method: v.method, p_reference: v.reference.trim() })
       if (error) return this.set({ payBusy: false, payErr: errText(error) })
-      this.set({ payment: null, payBusy: false })
-      await this.actions.load.call(this)
+      this.set({ payment: null, payBusy: false, collectionRows: null })
+      await this.actions.refreshCollections.call(this)
     },
     async downloadPdf() {
       const sale = this.S.rows.find((s) => s.id === this.S.selected)

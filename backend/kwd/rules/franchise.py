@@ -477,6 +477,12 @@ class FrSales(Rules):
         raise ApiError("Not allowed")
 
 
+    def after_update(self, ctx, old, row, keys):
+        if old["amount_received"] != row["amount_received"]:
+            from kwd.razorpay import balance_changed
+            balance_changed("fr", row["id"])
+
+
 # ---------------------------------------------------------------------------------------------- stock
 class FrStockMoves(Rules):
     api = "fr_stock_moves"
@@ -653,6 +659,8 @@ def cancel_sale(ctx, p_sale, p_reason):
         fetch("update kwd_fr_leads set status = 'negotiating' where id = %(i)s and status = 'won' returning 1", {"i": sl["lead_id"]})
     from kwd.rules import RULES
     RULES["fr_sales"]._audit(ctx, "UPDATE", sl, row, row["id"])
+    from kwd.razorpay import balance_changed
+    balance_changed("fr", p_sale)
     return None
 
 
@@ -687,4 +695,6 @@ def receive_payment(ctx, p_sale, p_amount, p_method, p_reference=None):
                     {"a": amount, "i": sale["id"]})
     from kwd.rules import RULES
     RULES["fr_sales"]._audit(ctx, "UPDATE", sale, row, row["id"])
+    from kwd.razorpay import balance_changed
+    balance_changed("fr", p_sale)
     return receipt["id"]

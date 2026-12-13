@@ -253,6 +253,8 @@ def cancel_sale(ctx, p_sale, p_reason):
     from core.services.common import fetch
     for i in fetch("select product_id, qty from kwd_tc_sale_items where sale_id = %(i)s", {"i": p_sale}):
         add_stock_move(ctx.uid, i["product_id"], i["qty"], "sale_cancel", p_sale, "Bill cancelled: " + trim(p_reason))
+    from kwd.razorpay import balance_changed
+    balance_changed("tc", p_sale)
     return None
 
 
@@ -289,4 +291,6 @@ def receive_payment(ctx, p_sale, p_amount, p_method, p_reference=None):
     )
     fetch_one("update kwd_tc_sales set amount_received = amount_received + %(a)s where id = %(i)s returning *",
               {"a": amount, "i": sale["id"]})
+    from kwd.razorpay import balance_changed
+    balance_changed("tc", p_sale)
     return receipt["id"]

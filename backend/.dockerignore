@@ -1,4 +1,5 @@
 .env
+.env.dev
 .git
 __pycache__
 *.pyc
