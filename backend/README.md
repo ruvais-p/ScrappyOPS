@@ -197,3 +197,12 @@ docker compose exec web python manage.py regenerate_pdfs                        
 5. Needs **PostgreSQL** (it uses row locks, advisory locks, `LISTEN/NOTIFY` and a few Postgres-only report queries).
 6. Not tested here: the Docker/Caddy files themselves (no Docker on the build machine) and a run against a real Supabase export
    (the import was tested against a database built with the same table layout, including bcrypt logins). Do the dry run first.
+
+## Razorpay invoice collections
+
+Telecallers can collect against their own issued bills. Head Office can collect from Digester franchise invoices. Select an invoice in Billing, enter the amount, then create a payment link or generate a UPI QR. Payment links expire after 24 hours. Single-use QR codes expire within two hours. Refresh payments to see updated receipts and balances.
+
+1. Apply Django migrations and supply RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET to the web process. Use credentials for the same merchant and mode. Enable Standard Payment Links and single-use UPI QR for that merchant.
+2. Register the HTTPS endpoint `/kwd/api/razorpay/webhook` with the configured webhook secret. Subscribe to payment_link.paid, payment_link.expired, payment_link.cancelled, qr_code.created, qr_code.credited and qr_code.closed.
+3. Run `python manage.py reconcile_razorpay` periodically with the same database and credentials. It recovers provider IDs after a creation timeout, checks captured payments, and retries outstanding closures. Monitor its exit status. For needs_review, compare the provider payment and invoice receipts before resolving the discrepancy. Captures awaiting resolution have a null receipt_id in kwd_razorpay_captures.
+4. Before going live, verify one payment per channel against test invoices, check the matching payment ID and remaining balance, and redeliver the webhook to confirm the receipt count. Use separate credentials and webhook secrets for production.

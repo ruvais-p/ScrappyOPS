@@ -1,11 +1,13 @@
 """Two people acting at the same moment must never overdraw stock or cash."""
 import threading
+from contextlib import closing
 from decimal import Decimal
 
 from django.db import close_old_connections, connection, transaction
 from django.test import TransactionTestCase
 
-from core.models import (Bill, BillItem, Buyer, CashLedger, Counter, Customer, Franchise, HqRelease, HqRequirement, Invoice, Lead, Load,
+from core import auth
+from core.models import (AuthSession, Bill, BillItem, Buyer, CashLedger, Counter, Customer, Franchise, HqRelease, HqRequirement, Invoice, Lead, Load,
                          LoadWeighing, Profile, Rate, ScrapItem, User)
 from core.services import billing, pickup, warehouse
 from core.services.common import ApiError, Ctx
@@ -47,6 +49,22 @@ class ConcurrencyTests(TransactionTestCase):
             mk = lambda email, role: Profile.objects.create(user=User.objects.create_user(email, "x"), full_name=email, role=role,
                                                            franchise=None if role == "hq" else self.fr)
             self.sup, self.sup2, self.drv = mk("s1@t.test", "supervisor"), mk("s2@t.test", "supervisor"), mk("d@t.test", "driver")
+
+    def test_unknown_refresh_does_not_wait_for_an_unrelated_session(self):
+        person = User.objects.create_user("refresh@t.test", "test-password")
+        tokens = auth.login(person.email, "test-password")
+        auth.refresh_login(tokens["refresh_token"])
+        with closing(connection.copy()) as other, transaction.atomic():
+            other.set_autocommit(False)
+            with other.cursor() as cursor:
+                cursor.execute("SELECT id FROM auth_sessions WHERE user_id = %s FOR UPDATE", [person.pk])
+                self.assertIsNotNone(cursor.fetchone())
+            with connection.cursor() as cursor:
+                cursor.execute("SET LOCAL lock_timeout = '500ms'")
+            with self.assertRaises(auth.AuthError) as caught:
+                auth.refresh_login("x" * 43)
+            self.assertEqual(caught.exception.status, 400)
+        self.assertTrue(AuthSession.objects.filter(user=person).exists())
 
     def test_two_releases_cannot_take_the_same_stock(self):
         with transaction.atomic():

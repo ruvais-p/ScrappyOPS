@@ -7,6 +7,7 @@
 A login gives an access token (valid one hour) and a refresh token. Only the newest login of a person stays valid
 (older devices are signed out); that rule can be switched off with SINGLE_SESSION=0."""
 import hashlib
+import re
 import secrets
 import time
 from datetime import timedelta
@@ -20,6 +21,10 @@ from django.utils import timezone
 
 from core.models import AuthSession, User
 from core.services.common import ApiError, Ctx
+
+
+# Pay the setup cost once so every failed login performs one password verification.
+_DUMMY_PASSWORD_HASH = make_password(secrets.token_urlsafe(32))
 
 
 class AuthError(Exception):
@@ -60,14 +65,9 @@ def _bad_login():
                       "error": "invalid_grant", "error_description": "Invalid login credentials"}, 400)
 
 
-def login(email, password, ip=""):
-    if not isinstance(email, str) or not isinstance(password, str):
-        raise _bad_login()
-    email = email.strip().lower()
-    # Limit attempts against an account across addresses as well as attempts from one address.
-    keys = (f"loginfail:account:{email[:254]}", f"loginfail:ip:{ip[:64]}")
+def _check_failure_limit(keys, limit):
     try:
-        locked = any(cache.get(key, 0) >= settings.LOGIN_MAX_FAILURES for key in keys)
+        locked = any(cache.get(key, 0) >= limit for key in keys)
     except Exception as exc:
         if not settings.DEBUG:
             raise AuthError({"code": 503, "error_code": "rate_limit_unavailable", "error": "temporarily_unavailable",
@@ -77,18 +77,30 @@ def login(email, password, ip=""):
         raise AuthError({"code": 429, "error_code": "over_request_rate_limit", "error": "too_many_requests",
                          "msg": "Too many attempts. Try again in a few minutes.",
                          "error_description": "Too many attempts. Try again in a few minutes."}, 429)
-    user = User.objects.filter(email=email, is_active=True).first() if email and password else None
-    # always do the password work, so a wrong email takes as long as a wrong password
-    ok = check_password(password or "", user.password if user else make_password("x"))
-    if not (user and ok):
-        try:
-            for key in keys:
-                cache.add(key, 0, settings.LOGIN_LOCK_SECONDS)
+
+
+def _record_failure(keys, timeout):
+    try:
+        for key in keys:
+            if not cache.add(key, 1, timeout):
                 cache.incr(key)
-        except Exception as exc:
-            if not settings.DEBUG:
-                raise AuthError({"code": 503, "error_code": "rate_limit_unavailable", "error": "temporarily_unavailable",
-                                 "msg": "Login is temporarily unavailable.", "error_description": "Login is temporarily unavailable."}, 503) from exc
+    except Exception as exc:
+        if not settings.DEBUG:
+            raise AuthError({"code": 503, "error_code": "rate_limit_unavailable", "error": "temporarily_unavailable",
+                             "msg": "Login is temporarily unavailable.", "error_description": "Login is temporarily unavailable."}, 503) from exc
+
+
+def login(email, password, ip=""):
+    if not isinstance(email, str) or not isinstance(password, str):
+        raise _bad_login()
+    email = email.strip().lower()
+    # Limit attempts against an account across addresses as well as attempts from one address.
+    keys = (f"loginfail:account:{email[:254]}", f"loginfail:ip:{ip[:64]}")
+    _check_failure_limit(keys, settings.LOGIN_MAX_FAILURES)
+    user = User.objects.filter(email=email, is_active=True).first() if email and password else None
+    ok = check_password(password, user.password if user else _DUMMY_PASSWORD_HASH)
+    if not (user and ok):
+        _record_failure(keys, settings.LOGIN_LOCK_SECONDS)
         raise _bad_login()
     try:
         cache.delete(keys[0])
@@ -104,44 +116,46 @@ def login(email, password, ip=""):
     return _token_response(user, session, refresh)
 
 
-def refresh_login(refresh_token):
-    bad = AuthError({"code": 400, "error": "invalid_grant", "error_description": "Invalid Refresh Token: Refresh Token Not Found",
+def refresh_login(refresh_token, ip=""):
+    keys = (f"refreshfail:ip:{ip[:64]}",)
+    _check_failure_limit(keys, settings.REFRESH_MAX_FAILURES)
+    # Both login and rotation issue token_urlsafe(32), encoded as 43 ASCII characters.
+    if isinstance(refresh_token, str) and re.fullmatch(r"[A-Za-z0-9_-]{43}", refresh_token):
+        result = _rotate_refresh_token(_hash(refresh_token))
+        if result is not None:
+            return result
+    # Report failure after the transaction commits any replay revocation.
+    _record_failure(keys, settings.REFRESH_LOCK_SECONDS)
+    raise AuthError({"code": 400, "error": "invalid_grant", "error_description": "Invalid Refresh Token: Refresh Token Not Found",
                      "msg": "Invalid Refresh Token: Refresh Token Not Found"}, 400)
-    if not refresh_token:
-        raise bad
-    h = _hash(refresh_token)
-    now = time.time()
-    replayed = False
-    with transaction.atomic():
-        s = AuthSession.objects.select_for_update().select_related("user").filter(refresh_hash=h).first()
-        if s is None:
-            # A rotated token being presented again is a replay signal.  Do not
-            # exchange it for another valid token: someone other than the
-            # browser may have copied it.  End the affected session so the
-            # attacker cannot race the legitimate client indefinitely.
-            cutoff = timezone.now() - timedelta(seconds=settings.REFRESH_REUSE_SECONDS * 2)
-            for c in AuthSession.objects.select_for_update().select_related("user").filter(refreshed_at__gte=cutoff):
-                if any(r[0] == h and now - r[1] <= settings.REFRESH_REUSE_SECONDS for r in c.recent):
-                    c.delete()
-                    replayed = True
-                    break
-        if replayed:
-            # Leave the atomic block normally so revocation is committed before
-            # reporting the invalid grant below.
-            pass
-        elif s is None or s.expires_at < timezone.now() or not s.user.is_active:
-            raise bad
-        else:
-            new = secrets.token_urlsafe(32)
-            recent = [r for r in s.recent if now - r[1] <= settings.REFRESH_REUSE_SECONDS]
-            recent.append([s.refresh_hash, now])
-            s.recent = recent[-5:]
-            s.refresh_hash = _hash(new)
-            s.refreshed_at = timezone.now()
-            s.expires_at = timezone.now() + timedelta(days=settings.REFRESH_TOKEN_DAYS)
-            s.save(update_fields=["recent", "refresh_hash", "refreshed_at", "expires_at"])
-            return _token_response(s.user, s, new)
-    raise bad
+
+
+@transaction.atomic
+def _rotate_refresh_token(token_hash):
+    sessions = AuthSession.objects.select_for_update(of=("self",))
+    session = sessions.select_related("user").filter(refresh_hash=token_hash).first()
+    if session is None:
+        # The GIN lookup matches [hash, timestamp] pairs even for pre-upgrade sessions.
+        previous = sessions.filter(recent__contains=[[token_hash]]).first()
+        if previous:
+            cutoff = time.time() - settings.REFRESH_REUSE_SECONDS
+            if any(digest == token_hash and when >= cutoff for digest, when in previous.recent):
+                previous.delete()
+        return None
+
+    now = timezone.now()
+    if session.expires_at <= now or not session.user.is_active:
+        return None
+    cutoff = now.timestamp() - settings.REFRESH_REUSE_SECONDS
+    recent = [entry for entry in session.recent if entry[1] >= cutoff]
+    recent.append([token_hash, now.timestamp()])
+    session.recent = recent[-5:]
+    new = secrets.token_urlsafe(32)
+    session.refresh_hash = _hash(new)
+    session.refreshed_at = now
+    session.expires_at = now + timedelta(days=settings.REFRESH_TOKEN_DAYS)
+    session.save(update_fields=["recent", "refresh_hash", "refreshed_at", "expires_at"])
+    return _token_response(session.user, session, new)
 
 
 def logout_session(session_id):

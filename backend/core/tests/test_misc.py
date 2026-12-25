@@ -303,6 +303,7 @@ class PdfAndLoginTests(World):
         self.assertEqual(money(0), "0.00")
 
     def test_creating_logins_and_resetting_passwords(self):
+        original_team = [person["id"] for person in self.hq.ok("hq_team")]
         post = lambda who, body: self.client.post("/functions/v1/hq-logins", data=json.dumps(body), content_type="application/json", **who.h)
         body = {"action": "create", "franchise_id": self.kkd.pk, "people": [
             {"role": "driver", "full_name": "New Collector", "email": "New@Scrappy.test", "vehicle_no": "KL 9", "password": ""},
@@ -321,7 +322,7 @@ class PdfAndLoginTests(World):
         self.assertFalse(User.objects.filter(email="sneaky@scrappy.test").exists())
         newbie = Api(self.client, "new@scrappy.test", r[0]["password"])         # the new person can log in at once
         self.assertEqual(newbie.rows(f"profiles?select=role,franchise_id&id=eq.{newbie.uid}")[0]["role"], "driver")
-        Api(self.client, "fixed@scrappy.test", "ChosenPass1")
+        fixed = Api(self.client, "fixed@scrappy.test", "ChosenPass1")
         # reset a password: the old one stops working and the person is signed out everywhere
         rr = post(self.hq, {"action": "reset_password", "user_id": newbie.uid, "password": ""}).json()["results"][0]
         self.assertTrue(rr["ok"] and rr["password"])
@@ -334,7 +335,8 @@ class PdfAndLoginTests(World):
         self.assertEqual(post(self.hq, {"action": "reset_password", "user_id": str(super_user.pk)}).status_code, 403)
         self.hq.fail("hq_update_profile", "Super Admin accounts", p_id=str(super_user.pk), p_full_name="Changed")
         super_admin = Api(self.client, "super@t.test")
-        self.assertEqual(len(super_admin.ok("hq_team")), 9)
+        self.assertCountEqual([person["id"] for person in super_admin.ok("hq_team")],
+                              [*original_team, newbie.uid, fixed.uid])
         kwd_user = User.objects.create_user("field@kwd.test", PW)
         fetch("""insert into kwd_profiles (id, full_name, email, phone, role, is_active)
                  values (%(u)s, 'KWD Field Member', 'field@kwd.test', '9446000000', 'tso', true) returning id""",

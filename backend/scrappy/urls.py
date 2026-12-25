@@ -22,6 +22,7 @@ urlpatterns = [
     path("logout/", portal.logout),
     path("super-admin/", portal.super_admin_app),
     path("kwd/", portal.kwd_app),
+    path("super-admin/app.js", portal.super_admin_script),
     path("kwd/api/", include("kwd.urls")),
     # optional: serve the website files from this same server
     re_path(r"^(?P<path>.*)$", frontend.serve),

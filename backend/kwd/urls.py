@@ -1,8 +1,9 @@
 from django.urls import path
 
-from kwd import api
+from kwd import api, razorpay
 
 urlpatterns = [
+    path("razorpay/webhook", razorpay.webhook),
     path("session", api.session_status),
     path("q", api.query),
     path("rpc/<str:fn>", api.rpc),

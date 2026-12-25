@@ -16,6 +16,9 @@ services:
 
   web:
     build: .
+    env_file:
+      - path: .env.dev
+        required: false
     entrypoint: ["sh", "deploy/entrypoint.sh"]
     environment:
       DJANGO_DEBUG: "1"
@@ -29,6 +32,7 @@ services:
       - "127.0.0.1:8000:8000"
     volumes:
       - .:/app:ro
+      - /dev/null:/app/.env:ro
       - ../dashboards:/source:ro
     command: >-
       sh -c "python tools/point_frontend.py /source /tmp/scrappy-site && python manage.py seed_demo

@@ -1,3 +1,4 @@
+import { collectionActions, collectionPanel } from '../../../collections.js'
 /* Head Office: read-only register of invoices entered against franchise sales. */
 import { html, raw, supabase, errText, widget } from '../../../core.js'
 import { Loading, Empty, Icon, PageHead, Stat, SectionHead } from '../../../ui.js'
@@ -94,6 +95,7 @@ export default {
           <td class="num"><b>${fmtINR(s.total)}</b></td><td class="num">${s.status === 'active' ? fmtINR(Math.max(0, Number(s.total || 0) - Number(s.amount_received || 0))) : '—'}</td>
           <td>${s.status === 'cancelled' ? 'Cancelled' : PAYMENT[s.payment_status] || '—'}</td></tr>`)}</tbody></table></div>`}
       ${selected ? invoiceDetail(selected, S.items, ctx, fname, S.receipts.filter((r) => r.sale_id === selected.id), S.dl) : ''}
+      ${selected ? collectionPanel(selected, S) : ''}
       ${S.payment && selected ? Sheet({ title: 'Record payment', close: 'closePayment', body: html`
         <p class="muted">Balance due: <b>${fmtINR(Math.max(0, Number(selected.total || 0) - Number(selected.amount_received || 0)))}</b></p>
         <label>Amount received (₹)<input type="number" min="0.01" step="0.01" max="${Math.max(0, Number(selected.total || 0) - Number(selected.amount_received || 0))}" inputmode="decimal" data-bind="payForm.amount" value="${S.payForm.amount}"></label>
@@ -104,7 +106,7 @@ export default {
       ${S.create ? widget(this, 'createBill', 'new', { ho: true, frs, stockByFr: S.stockByFr }) : ''}`
   },
   actions: {
-    select(el) { this.set({ selected: el.dataset.id }) },
+    ...collectionActions('fr'),
     openCreate() { this.set({ create: true }) },
     saleClose() { this.set({ create: false }) },
     recordPayment() {
@@ -124,8 +126,8 @@ export default {
         p_sale: sale.id, p_amount: amount, p_method: v.method, p_reference: v.reference.trim(),
       })
       if (error) return this.set({ payBusy: false, payErr: errText(error) })
-      this.set({ payment: null, payBusy: false })
-      await this.actions.load.call(this)
+      this.set({ payment: null, payBusy: false, collectionRows: null })
+      await this.actions.refreshCollections.call(this)
     },
     async saleChanged() { this.set({ create: false }); await this.actions.load.call(this) },
     async downloadPdf() {
