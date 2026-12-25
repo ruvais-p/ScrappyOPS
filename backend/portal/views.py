@@ -111,5 +111,14 @@ def kwd_app(request):
 def super_admin_app(request):
     """Serve the BI-only HQ dashboard shell to the Super Admin role."""
     resp = frontend.serve(request, "hq/index.html")
+    if resp.status_code == 200 and getattr(resp, "streaming", False):
+        content = b"".join(resp.streaming_content)
+        content = content.replace(b'<script src="app.js"></script>', b'<script src="/super-admin/app.js"></script>')
+        resp = HttpResponse(content, content_type="text/html; charset=utf-8")
     resp["Cache-Control"] = "no-cache"
     return resp
+
+
+def super_admin_script(request):
+    """Serve the HQ dashboard script under the Super Admin guarded URL."""
+    return frontend.serve(request, "hq/app.js")
